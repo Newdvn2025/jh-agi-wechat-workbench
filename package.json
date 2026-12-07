@@ -1,0 +1,28 @@
+{
+  "name": "paperroom",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1"
+  },
+  "dependencies": {
+    "marked": "15.0.12",
+    "mermaid": "11.17.2",
+    "mp-darkmode": "1.2.2",
+    "turndown": "7.2.4"
+  },
+  "devDependencies": {
+    "vite": "6.4.4"
+  },
+  "overrides": {
+    "mermaid": {
+      "katex": "0.18.2"
+    }
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

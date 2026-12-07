@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.DS_Store
+.env.local
+.env.*.local
+.paperroom-data/
+
+# Local credentials and runtime data
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+paperroom-model-settings.json*
+wechat-credentials.json*
