@@ -30,6 +30,10 @@ A ── B [v1.0.0] ── C [main]
        └── F      [local-deploy]
 ```
 
+![从同一个交付标签分出两条开发线](git-guide-images/01-branches.png)
+
+图中使用通用示例标签，圆点代表各条线未来可能增加的提交。
+
 看图时先找你关心的分支名或标签，点它所在的提交，再看提交说明和文件差异。日期可用于缩小范围，最终用**标签或提交号**确认版本。
 
 ## 3. 分支多了，怎么找得回来
@@ -113,6 +117,8 @@ git show --stat v1.2.0
 
 ### 看旧版，保留当前项目窗口
 
+![旧版预览和当前项目使用独立目录](git-guide-images/02-worktree.png)
+
 ```sh
 git worktree add --detach ../project-preview-v1.0.0 v1.0.0
 git worktree list
@@ -127,6 +133,10 @@ git worktree add -b experiment/from-v1 ../project-from-v1 v1.0.0
 两个目录共享 Git 历史，各自拥有工作区。同一条普通分支通常只能在一个工作树里检出。删除临时工作树前，先核对该目录里的未提交改动和运行数据。 [Git worktree 文档](https://git-scm.com/docs/git-worktree)
 
 ### 撤销一笔已经提交的改动
+
+![撤销 B 时新增提交 C 并保留 B](git-guide-images/03-revert.png)
+
+图中的 B 代表要撤销的提交号。
 
 先在历史图里确认错误提交，核对所在分支，然后运行 `git revert 提交号`。GitHub Desktop 可在 **History** 里右键对应提交，选 **Revert Changes in Commit**。测试通过后再推送这笔撤销。后续修改与该提交重叠时可能需要处理冲突，合并提交也需要单独判断应保留哪一侧。 [Git revert 文档](https://git-scm.com/docs/git-revert) · [GitHub Desktop 撤销提交](https://docs.github.com/en/desktop/managing-commits/options-for-managing-commits-in-github-desktop)
 
