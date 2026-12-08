@@ -1,0 +1,750 @@
+/* ==========================================================================
+   个人 IP 数字资产全景卡 & 4 步极简创建器
+   ========================================================================== */
+
+#dialog.ip-profile-dialog {
+  width:min(620px, calc(100vw - 16px));
+}
+
+.ip-creator-sheet {
+  display:flex;
+  flex-direction:column;
+}
+
+.ip-creator-form {
+  padding:16px 20px 8px;
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:18px;
+}
+
+.ip-creator-block {
+  display:grid;
+  gap:9px;
+}
+
+.ip-creator-block .ip-step-label {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:6px;
+  margin-bottom:2px;
+}
+
+.ip-gen-avatar-btn {
+  margin-left:auto;
+  flex:none;
+}
+
+.ip-source-tabs {
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:4px;
+  padding:3px;
+  border-radius:12px;
+  background:var(--canvas);
+}
+
+.ip-source-tabs button {
+  min-height:36px;
+  border:0;
+  border-radius:9px;
+  background:transparent;
+  color:var(--muted);
+  font-size:13px;
+  font-weight:630;
+}
+
+.ip-source-tabs button.on {
+  background:var(--surface);
+  color:var(--ink);
+  font-weight:700;
+  box-shadow:0 2px 8px rgba(28, 27, 25, 0.06);
+}
+
+.ip-photo-row {
+  display:grid;
+  grid-template-columns:68px minmax(0, 1fr);
+  align-items:center;
+  gap:12px;
+  padding:11px;
+  border-radius:14px;
+  background:var(--paper);
+  border:1px solid var(--line);
+}
+
+.ip-photo-thumb {
+  width:68px;
+  height:68px;
+  border-radius:12px;
+  overflow:hidden;
+  background:var(--surface);
+  border:1px solid var(--line);
+  display:grid;
+  place-items:center;
+  color:var(--muted);
+}
+
+.ip-photo-thumb img {
+  width:100%;
+  height:100%;
+  object-fit:cover;
+}
+
+.ip-photo-controls {
+  display:grid;
+  gap:7px;
+  min-width:0;
+}
+
+.ip-upload-label {
+  width:fit-content;
+  cursor:pointer;
+}
+
+.ip-inline-note {
+  width:100%;
+  min-height:36px;
+  padding:0 10px;
+  border:1px solid var(--line);
+  border-radius:9px;
+  background:var(--surface);
+  color:var(--ink);
+  font-size:13px;
+}
+
+.ip-virtual-box {
+  display:grid;
+  gap:6px;
+}
+
+.ip-virtual-box textarea {
+  width:100%;
+  padding:10px 12px;
+  border:1px solid var(--strong-line);
+  border-radius:12px;
+  background:var(--paper);
+  color:var(--ink);
+  font-size:14px;
+  line-height:1.6;
+  resize:vertical;
+}
+
+.ip-name-bio-grid {
+  display:grid;
+  gap:8px;
+}
+
+.ip-name-bio-grid .field {
+  margin:0;
+}
+
+/* ---------------- 个人 IP 数字资产全景卡 (Panorama Poster Card) ---------------- */
+.ip-panorama {
+  border-radius:20px;
+  overflow:hidden;
+  background:var(--ip-paper, #fdfaf4);
+  color:var(--ip-ink, #1f1b2e);
+  border:1px solid rgba(0, 0, 0, 0.08);
+  box-shadow:0 14px 36px rgba(28, 27, 25, 0.09), 0 2px 6px rgba(28, 27, 25, 0.04);
+}
+
+.ip-pano-hero {
+  position:relative;
+  display:grid;
+  grid-template-columns:minmax(0, 1.32fr) 116px;
+  align-items:center;
+  gap:12px;
+  padding:18px 18px 16px;
+  background:radial-gradient(circle at 82% 22%, rgba(255, 255, 255, 0.16), transparent 52%),
+    linear-gradient(135deg, var(--ip-primary, #311d92) 0%, color-mix(in srgb, var(--ip-primary, #311d92) 80%, #09061a) 100%);
+  color:var(--ip-on-primary, #ffffff);
+}
+
+.ip-pano-hero-copy {
+  min-width:0;
+  display:grid;
+  gap:5px;
+}
+
+.ip-pano-brand-title {
+  position:relative;
+  display:inline-flex;
+  align-items:baseline;
+  gap:6px;
+}
+
+.ip-pano-brand-title h3 {
+  font-size:25px;
+  font-weight:900;
+  line-height:1.12;
+  letter-spacing:-0.02em;
+  font-style:italic;
+  overflow-wrap:anywhere;
+}
+
+.ip-pano-arc {
+  display:inline-block;
+  width:24px;
+  height:4px;
+  border-radius:999px;
+  background:var(--ip-accent, #b6ea2e);
+  transform:skewX(-18deg);
+  flex:none;
+}
+
+.ip-pano-subtitle {
+  font-size:12px;
+  font-weight:700;
+  opacity:0.9;
+  letter-spacing:0.04em;
+}
+
+.ip-pano-slogan {
+  margin-top:4px;
+  padding-left:10px;
+  border-left:3.5px solid var(--ip-accent, #b6ea2e);
+}
+
+.ip-pano-slogan strong {
+  display:block;
+  font-size:13.5px;
+  font-weight:800;
+  line-height:1.42;
+}
+
+.ip-pano-role {
+  margin-top:2px;
+  font-size:11px;
+  opacity:0.82;
+}
+
+.ip-pano-portrait {
+  width:116px;
+  height:116px;
+  border-radius:18px;
+  overflow:hidden;
+  background:rgba(255, 255, 255, 0.14);
+  border:2px solid rgba(255, 255, 255, 0.28);
+  box-shadow:0 10px 24px rgba(0, 0, 0, 0.22);
+  display:grid;
+  place-items:center;
+}
+
+.ip-pano-portrait img {
+  width:100%;
+  height:100%;
+  object-fit:cover;
+  display:block;
+}
+
+.ip-pano-placeholder {
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:4px;
+  text-align:center;
+}
+
+.ip-pano-placeholder span {
+  font:800 32px/1 var(--serif);
+}
+
+.ip-pano-placeholder small {
+  font-size:10px;
+  opacity:0.8;
+}
+
+/* Body of Panorama Card */
+.ip-pano-body {
+  padding:14px 16px 16px;
+  display:grid;
+  gap:13px;
+  background:var(--ip-paper, #fdfaf4);
+}
+
+.ip-skew-tag {
+  display:inline-block;
+  width:fit-content;
+  padding:2px 9px;
+  border-radius:5px;
+  background:var(--ip-primary, #311d92);
+  color:var(--ip-on-primary, #ffffff);
+  font-size:10.5px;
+  font-weight:760;
+  letter-spacing:0.02em;
+  transform:skewX(-10deg);
+}
+
+.ip-pano-dna-grid {
+  display:grid;
+  grid-template-columns:minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap:10px;
+  padding-bottom:12px;
+  border-bottom:1px solid rgba(0, 0, 0, 0.07);
+}
+
+.ip-pano-dna-cell {
+  display:grid;
+  align-content:start;
+  gap:6px;
+  min-width:0;
+}
+
+.ip-pano-dna-cell strong {
+  font-size:11.5px;
+  font-weight:700;
+  line-height:1.45;
+  color:var(--ip-ink, #1f1b2e);
+}
+
+.ip-pano-swatches {
+  display:flex;
+  align-items:center;
+  gap:5px;
+}
+
+.ip-pano-swatches i {
+  display:block;
+  width:22px;
+  height:22px;
+  border-radius:6px;
+  border:1px solid rgba(0, 0, 0, 0.12);
+  box-shadow:0 2px 5px rgba(0, 0, 0, 0.06);
+}
+
+/* Live Standard Palette Switcher */
+.ip-palette-switcher {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  overflow-x:auto;
+  padding:2px 1px 4px;
+  scrollbar-width:none;
+}
+.ip-palette-switcher::-webkit-scrollbar { display:none; }
+
+.ip-scheme-pill {
+  flex:none;
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  min-height:32px;
+  padding:0 10px;
+  border:1.5px solid rgba(0, 0, 0, 0.1);
+  border-radius:999px;
+  background:#fff;
+  color:#242329;
+  font-size:11.5px;
+  font-weight:640;
+  white-space:nowrap;
+}
+
+.ip-scheme-pill.on {
+  border-color:var(--ip-primary, #311d92);
+  box-shadow:0 0 0 2px color-mix(in srgb, var(--ip-primary, #311d92) 18%, transparent);
+}
+
+.ip-scheme-pill i {
+  width:10px;
+  height:10px;
+  border-radius:50%;
+  border:1px solid rgba(0, 0, 0, 0.12);
+}
+.ip-scheme-pill i + i { margin-left:-3px; }
+
+.rec-dot {
+  font-style:normal;
+  padding:1px 5px;
+  border-radius:999px;
+  background:var(--ip-accent, #b6ea2e);
+  color:var(--ip-on-accent, #1c1b19);
+  font-size:9.5px;
+  font-weight:750;
+}
+
+/* Scene Matrix inside Panorama Card */
+.ip-pano-section {
+  display:grid;
+  gap:9px;
+}
+
+.ip-pano-sec-head {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  flex-wrap:wrap;
+}
+
+.ip-pano-sec-head small {
+  font-size:10.5px;
+  opacity:0.68;
+}
+
+.ip-scene-trio {
+  display:grid;
+  grid-template-columns:repeat(3, minmax(0, 1fr));
+  gap:8px;
+}
+
+.ip-scene-box {
+  padding:8px;
+  border-radius:12px;
+  background:var(--ip-pale, #f2eefb);
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:5px;
+  text-align:center;
+}
+
+.ip-scene-preview {
+  position:relative;
+  width:100%;
+  height:56px;
+  border-radius:8px;
+  background:#fff;
+  border:1px solid rgba(0, 0, 0, 0.06);
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:6px;
+  padding:6px;
+  overflow:hidden;
+}
+
+.scene-avatar-chip {
+  width:32px;
+  height:32px;
+  border-radius:50%;
+  overflow:hidden;
+  flex:none;
+  border:1.5px solid rgba(255, 255, 255, 0.85);
+  box-shadow:0 2px 6px rgba(0, 0, 0, 0.12);
+}
+.scene-avatar-chip.tiny { width:24px; height:24px; }
+.scene-avatar-chip.corner { width:26px; height:26px; align-self:flex-end; }
+.scene-avatar-chip img,
+.scene-avatar-chip span {
+  width:100%;
+  height:100%;
+  object-fit:cover;
+  display:grid;
+  place-items:center;
+  font-size:12px;
+  font-weight:800;
+}
+
+.scene-prop-card {
+  width:36px;
+  padding:5px;
+  border-radius:5px;
+  background:var(--ip-pale, #f2eefb);
+  display:grid;
+  gap:3px;
+}
+.scene-prop-card i { display:block; height:3px; border-radius:2px; background:rgba(0, 0, 0, 0.18); }
+.scene-prop-card b { display:block; width:65%; height:4px; border-radius:2px; }
+
+.scene-chart-bars {
+  flex:1;
+  display:grid;
+  gap:5px;
+}
+.scene-chart-bars b {
+  display:block;
+  height:7px;
+  border-radius:3px;
+}
+
+.scene-cover-copy {
+  flex:1;
+  text-align:left;
+  display:grid;
+  gap:3px;
+}
+.scene-cover-copy b { font-size:9.5px; line-height:1.15; }
+.scene-cover-copy i { display:block; width:20px; height:3px; border-radius:2px; }
+
+.scene-pill {
+  padding:2px 8px;
+  border-radius:999px;
+  font-size:10.5px;
+  font-weight:760;
+}
+
+.ip-scene-box > small {
+  font-size:10px;
+  line-height:1.35;
+  opacity:0.78;
+}
+
+/* Automatic Header / Footer Fixture Previews */
+.ip-pano-fixtures {
+  display:grid;
+  grid-template-columns:1.15fr 0.85fr;
+  gap:8px;
+  padding-top:4px;
+}
+
+.ip-fixture-chip {
+  padding:8px 10px;
+  border-radius:11px;
+  background:#ffffffb8;
+  border:1px solid rgba(0, 0, 0, 0.06);
+  display:grid;
+  gap:5px;
+}
+
+.ip-fixture-chip > small {
+  font-size:10px;
+  opacity:0.65;
+}
+
+.fixture-mini-banner {
+  display:flex;
+  align-items:center;
+  gap:7px;
+  min-width:0;
+}
+.fixture-mini-banner strong {
+  display:block;
+  font-size:11.5px;
+  line-height:1.2;
+}
+.fixture-mini-banner span {
+  display:block;
+  font-size:9.5px;
+  opacity:0.72;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+
+.fixture-mini-follow {
+  padding:6px 10px;
+  border-radius:8px;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:6px;
+  font-size:11px;
+  font-weight:750;
+}
+.fixture-mini-follow i {
+  width:8px;
+  height:8px;
+  border-radius:50%;
+}
+
+/* My IP Showcase Wrapper Card */
+.ip-showcase-list {
+  display:grid;
+  grid-template-columns:repeat(auto-fill, minmax(min(100%, 400px), 1fr));
+  gap:18px;
+}
+
+.ip-showcase-card {
+  display:flex;
+  flex-direction:column;
+  gap:10px;
+}
+
+.ip-showcase-actions {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  flex-wrap:wrap;
+}
+
+.ip-showcase-actions .btn.primary {
+  flex:1;
+  min-width:140px;
+}
+
+/* Illustrate Drawer 5-Scene WeChat Linkage Bar */
+.ip-linkage-bar {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  flex-wrap:wrap;
+  margin-top:10px;
+  padding:8px 10px;
+  border-radius:12px;
+  background:var(--surface-muted, #f6f3ed);
+  border:1px solid var(--border, #e5dfd5);
+}
+
+.ip-linkage-label {
+  font-size:11.5px;
+  color:var(--muted, #71685c);
+  font-weight:600;
+  margin-right:2px;
+}
+
+.ip-linkage-pill {
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  padding:4px 10px;
+  border-radius:999px;
+  border:1px solid var(--border, #dfd8cc);
+  background:#fff;
+  color:var(--muted, #6a6258);
+  font-size:11.5px;
+  font-weight:600;
+  cursor:pointer;
+  transition:all .16s ease;
+}
+
+.ip-linkage-pill i {
+  width:9px;
+  height:9px;
+  border-radius:50%;
+  display:inline-block;
+}
+
+.ip-linkage-pill.on {
+  background:var(--accent-soft, #eef2eb);
+  border-color:var(--ink, #1f1b18);
+  color:var(--ink, #1f1b18);
+}
+
+.ip-linkage-pill.on::after {
+  content:"✓";
+  font-size:10.5px;
+  font-weight:800;
+  margin-left:1px;
+}
+
+@media (max-width:520px) {
+  .ip-creator-form { padding:13px 14px 6px; }
+  .ip-pano-hero {
+    grid-template-columns:minmax(0, 1fr) 94px;
+    padding:14px;
+  }
+  .ip-pano-portrait { width:94px; height:94px; border-radius:15px; }
+  .ip-pano-brand-title h3 { font-size:21px; }
+  .ip-pano-dna-grid {
+    grid-template-columns:1fr 1fr;
+  }
+  .ip-pano-dna-cell.swatch-cell {
+    grid-column:1 / -1;
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+  }
+  .ip-pano-fixtures {
+    grid-template-columns:1fr;
+  }
+}
+.ip-illustration-editor { display:grid; gap:12px; }
+.ip-illustration-editor .field, .ip-illustration-editor .hint { margin:0; }
+.ip-illustration-board { display:grid; gap:8px; margin:0; }
+.ip-illustration-board figcaption { font-size:14px; font-weight:650; }
+.ip-illustration-preview { display:block; width:100%; border:1px solid var(--line); border-radius:8px; background:#fff; }
+.ip-board-patterns {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:5px 20px;
+  margin:0;
+  padding:8px 10px 8px 27px;
+  border:1px solid var(--line);
+  border-radius:8px;
+  color:var(--muted);
+  font-size:13px;
+}
+.ip-board-patterns li:nth-child(even) { margin-left:12px; }
+.ip-illustration-editor > .btn { justify-self:start; }
+.ip-scheme-status { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; font-size:13px; }
+
+.ip-style-examples {
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:8px;
+}
+.ip-style-examples .ip-style-card { min-width:0; padding:5px 6px 8px; }
+.ip-style-examples .ip-style-card:focus-within { outline:2px solid var(--accent); outline-offset:2px; }
+.ip-style-examples img {
+  display:block;
+  width:100%;
+  height:auto;
+  aspect-ratio:1;
+  border-radius:6px;
+  object-fit:cover;
+  margin-bottom:3px;
+}
+.ip-placements-picker { border:1px solid var(--line); border-radius:10px; padding:0 10px; }
+.ip-placements-picker > summary { padding:11px 0; font-size:14px; font-weight:650; cursor:pointer; }
+.ip-placement-options { padding:0 0 10px; }
+.ip-placement-options h3 { margin:0 0 7px; font-size:14px; }
+.ip-placement-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; }
+.ip-placement-choice {
+  min-width:0;
+  padding:6px;
+  border:1px solid var(--line);
+  border-radius:8px;
+  background:var(--surface);
+  color:var(--ink);
+  font:inherit;
+  text-align:left;
+  cursor:pointer;
+}
+.ip-placement-choice[aria-pressed="true"] { border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent); }
+.ip-placement-choice > strong { display:block; font-size:12px; margin:0 3px 5px; }
+.ip-placement-mini { overflow:hidden; border-radius:5px; background:#faf8f5; pointer-events:none; }
+.ip-placement-mini > section { zoom:.62; }
+@media (max-width:520px) {
+  .ip-style-examples { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+
+.ip-avatar-reference-picker {
+  display:flex;
+  align-items:flex-end;
+  flex-wrap:wrap;
+  gap:8px;
+}
+.ip-avatar-reference-picker .field { flex:1 1 145px; margin:0; }
+.ip-avatar-reference-picker img {
+  width:46px;
+  height:46px;
+  border-radius:8px;
+  object-fit:cover;
+}
+
+.ip-creator-steps {
+  display:flex;
+  gap:8px;
+  padding:12px 16px 0;
+}
+.ip-creator-steps [aria-current="step"] {
+  color:var(--accent);
+  border-color:var(--accent);
+}
+.ip-board-reference {
+  display:flex;
+  align-items:center;
+  gap:10px;
+}
+.ip-board-reference img {
+  width:110px;
+  max-height:94px;
+  object-fit:contain;
+  border-radius:7px;
+}
+.ip-board-footer {
+  padding-top:14px;
+  border-top:1px solid var(--line);
+}
+.ip-board-footer h3 { margin:0 0 9px; font-size:14px; }
+.ip-board-footer .field { padding-top:9px; }
+.ip-illustration-editor .ip-profile-actions { margin-inline:-14px; }
+.ip-illustration-editor [type="file"] { max-width:100%; }
+
+.ip-star-poster-demo {
+  display:block;
+  width:100%;
+  height:auto;
+  border-radius:6px;
+}

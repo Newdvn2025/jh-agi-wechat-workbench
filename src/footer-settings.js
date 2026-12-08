@@ -2,9 +2,10 @@ import './footer-settings.css';
 import { colorsFor } from './appearance.js';
 import { esc } from './document.js';
 import { requestAI } from './format-ui.js';
-import { ipFooter, ipFooters } from './ip-placements.js';
+import { ipFooter, ipFooters, isIpStarFooter, ipStarPosterSteps, ipStarSteps } from './ip-placements.js';
 import { fitStudioImage } from './ip-studio.js';
 import { paperSurface } from './paper.js';
+import { generateStarPoster, starPosterDemo } from './ip-star-poster.js';
 
 const choices = [
   ['none','不加文末'],
@@ -12,6 +13,10 @@ const choices = [
 ];
 const descriptions = {
   none:'正文直接结束。',
+  ipcard:'用账号角色和一句关注理由收尾。',
+  starhero:'用醒目的品牌色和角色图带出星标引导。',
+  stargrid:'把设置步骤排成并列的小卡片。',
+  starposter:'用你的 IP 生成整张关注星标海报。',
   follow:'说清楚关注后能读到什么。',
   bio:'介绍作者是谁，以及长期写什么。',
   star:'用简短的步骤提醒读者设置星标。',
@@ -19,29 +24,36 @@ const descriptions = {
   image:'用全宽配图结束文章，可加一句说明。',
 };
 const bodyLabels = {
+  ipcard:'关注引导',
   follow:'关注引导',
   bio:'补充文案',
-  star:'设置步骤（每行一步）',
   note:'结尾文案',
   image:'图片说明',
 };
-const starSteps = '打开公众号主页\n在菜单中选择「设为星标」';
 
 export function openFooterSettings({
-  showDialog,button,source='',style={},onApply,footerAssets=[],onStoreImage,
+  showDialog,button,source='',style={},onApply,footerAssets=[],onStoreImage,draftId,
 }) {
   const ip = style.ip || {};
   const selected = choices.some(([key])=>key===ip.footerLayout) ? ip.footerLayout : style.ending?.trim() ? 'note' : 'none';
   const copy = {...ip.footerCopy};
   copy[selected]={footerTitle:ip.footerTitle || '',cta:ip.cta || style.ending || ''};
   let image=ip.footerImage || '';
+  let poster=ip.footerPoster || '';
   let busy=false;
   const assets=footerAssets.filter(asset=>typeof asset?.src==='string' && asset.src);
   const assetOptions=assets.map(({name},index)=>'<option value="'+index+'">'+esc(name || '文章配图')+'</option>').join('');
   showDialog('文章文末',`<form id="article-footer-form">
+    <fieldset class="article-footer-presets">
+      <legend>文末样式</legend>
+      <div class="article-footer-gallery">${choices.map(([key,label])=>`<label class="article-footer-option">
+        <input class="sr-only" type="radio" name="layout" value="${key}" ${key===selected?'checked':''}>
+        <span class="article-footer-thumb" data-footer-thumbnail="${key}" aria-hidden="true"></span>
+        <span class="article-footer-option-text">${esc(label)}</span>
+      </label>`).join('')}</div>
+    </fieldset>
     <div class="article-footer-layout">
       <div class="article-footer-edit">
-        <label class="field">文末样式<select name="layout">${choices.map(([key,label])=>'<option value="'+key+'">'+esc(label)+'</option>').join('')}</select></label>
         <p class="hint" data-footer-description></p>
         <div data-footer-fields>
           <label class="field">标题 <input name="title" maxlength="80" placeholder="留空则使用样式默认标题"></label>
@@ -67,6 +79,8 @@ export function openFooterSettings({
     <div class="dialog-actions wrap">
       ${button('close','取消',{classes:'btn'})}
       <button type="button" class="btn" data-footer-ai>AI 推荐文案</button>
+      <button type="button" class="btn" data-footer-generate-poster hidden>AI 生成整张星标海报</button>
+      <button type="button" class="btn quiet" data-footer-remove-poster hidden>移除海报</button>
       <button type="submit" class="btn primary">应用到文章</button>
     </div>
   </form>`,'article-footer-dialog');
@@ -77,11 +91,14 @@ export function openFooterSettings({
   const status=form.querySelector('[data-footer-status]');
   const preview=form.querySelector('[data-footer-preview]');
   const ai=form.querySelector('[data-footer-ai]');
+  const generatePoster=form.querySelector('[data-footer-generate-poster]');
+  const removePoster=form.querySelector('[data-footer-remove-poster]');
   const remove=form.querySelector('[data-footer-remove]');
   const submit=form.querySelector('[type="submit"]');
   const isOpen=()=>form.isConnected && dialog.open;
   const colors=colorsFor(style);
   let lastLayout=selected;
+  let lastThumbImage;
   Object.assign(preview.style,paperSurface(style.paperTexture,colors));
   fields.layout.value=selected;
 
@@ -89,24 +106,69 @@ export function openFooterSettings({
     return {
       ...ip,footerLayout:fields.layout.value,footerTitle:fields.title.value.trim(),cta:fields.body.value.trim(),
       footerAuthor:fields.author.value.trim(),footerBio:fields.bio.value.trim(),
-      footerImage:image,footerImageAlt:image ? fields.alt.value.trim() : '',
+      footerImage:image,footerImageAlt:image ? fields.alt.value.trim() : '',footerPoster:poster,
     };
   }
 
   function refresh() {
     const footer=collect();
     const layout=footer.footerLayout;
+    const starLayout=isIpStarFooter(layout);
+    const fullPoster=layout==='starposter';
+    if (lastThumbImage!==image) {
+      lastThumbImage=image;
+      for (const thumbnail of form.querySelectorAll('[data-footer-thumbnail]')) {
+        const preset=thumbnail.dataset.footerThumbnail;
+        if (preset==='none') {
+          thumbnail.textContent='正文结束';
+          continue;
+        }
+        if (preset==='starposter') {
+          const example=new Image();
+          example.src=starPosterDemo;
+          example.className='ip-star-poster-demo';
+          example.alt='';
+          thumbnail.replaceChildren(example);
+          continue;
+        }
+        const sample=ipFooter({
+          name:ip.name || '专栏名称',bio:ip.bio || '一句话介绍专栏',
+          footerLayout:preset,
+          footerImage:preset==='image' ? image || '/images/coast.jpg' : '',
+        },ip.image,colors);
+        if (sample) {
+          sample.classList.add('article-footer-thumb-content');
+          sample.style.marginTop='0';
+          thumbnail.replaceChildren(sample);
+        }
+      }
+    }
     form.querySelector('[data-footer-fields]').hidden=layout==='none';
     form.querySelector('[data-footer-identity]').hidden=layout==='image';
     form.querySelector('[data-footer-image-alt]').hidden=!image;
+    form.querySelector('.article-footer-art').hidden=fullPoster;
     form.querySelector('[data-footer-description]').textContent=descriptions[layout];
-    form.querySelector('[data-footer-body-label]').textContent=bodyLabels[layout] || '';
+    form.querySelector('[data-footer-body-label]').textContent=starLayout?'设置步骤（每行一步）':bodyLabels[layout] || '';
     remove.hidden=!image;
-    ai.hidden=layout==='none' || layout==='star';
+    ai.hidden=layout==='none' || starLayout;
     ai.disabled=busy || !source.trim();
+    generatePoster.hidden=!fullPoster;
+    generatePoster.disabled=busy || !(ip.image || ip.referencePhoto) || !(footer.footerAuthor || ip.name);
+    generatePoster.textContent=poster?'重绘整张星标海报':'AI 生成整张星标海报';
+    removePoster.hidden=!fullPoster || !poster;
+    removePoster.disabled=busy;
     submit.disabled=busy;
     const rendered=ipFooter(footer,footer.image,colors);
-    if (rendered) {
+    if (fullPoster && !poster) {
+      const example=new Image();
+      example.src=starPosterDemo;
+      example.className='ip-star-poster-demo';
+      example.alt='角色破框的关注星标海报示例';
+      const caption=document.createElement('p');
+      caption.className='hint';
+      caption.textContent=ip.image || ip.referencePhoto ? '风格示例 · 生成后换成你的 IP 海报。' : '风格示例 · 请先为文章选用一个 IP。';
+      preview.replaceChildren(example,caption);
+    } else if (rendered) {
       rendered.style.marginTop='0';
       preview.replaceChildren(rendered);
     } else {
@@ -119,10 +181,10 @@ export function openFooterSettings({
 
   function fillCopy(layout) {
     fields.title.value=copy[layout]?.footerTitle || '';
-    fields.body.value=copy[layout]?.cta || (layout==='star' ? starSteps : '');
+    fields.body.value=copy[layout]?.cta || (layout==='starposter' ? ipStarPosterSteps : isIpStarFooter(layout) ? ipStarSteps : '');
   }
 
-  fields.layout.addEventListener('change',()=>{
+  form.querySelector('.article-footer-gallery').addEventListener('change',()=>{
     copy[lastLayout]={footerTitle:fields.title.value,cta:fields.body.value};
     lastLayout=fields.layout.value;
     fillCopy(lastLayout);
@@ -169,6 +231,34 @@ export function openFooterSettings({
     if (fields.asset) fields.asset.value='';
     status.textContent='';
     refresh();
+  });
+  removePoster.addEventListener('click',()=>{
+    poster='';
+    status.textContent='';
+    refresh();
+  });
+  generatePoster.addEventListener('click',async()=>{
+    if (busy || fields.layout.value!=='starposter') return;
+    busy=true;
+    const footer=collect();
+    const controls=[...form.querySelectorAll('input:not(:disabled),textarea:not(:disabled),select:not(:disabled)')];
+    controls.forEach(control=>{control.disabled=true;});
+    status.textContent='正在生成整张关注星标海报…';
+    refresh();
+    try {
+      const {image:generated,warning}=await generateStarPoster(footer,colors,{draftId,characterStyle:ip.style});
+      if (!isOpen()) return;
+      poster=generated;
+      status.textContent=warning || '海报已生成，可以应用到文章。';
+    } catch(error) {
+      if (isOpen()) status.textContent=error.message;
+    } finally {
+      busy=false;
+      if (isOpen()) {
+        controls.forEach(control=>{control.disabled=false;});
+        refresh();
+      }
+    }
   });
   ai.addEventListener('click',async ()=>{
     if (busy || !source.trim()) return;

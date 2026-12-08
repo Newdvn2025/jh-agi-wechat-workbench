@@ -1,5 +1,7 @@
 import { colorsFor } from './appearance.js';
 import { esc, safeUrl } from './document.js';
+import { renderIpPanoramaHtml } from './ip-card.js';
+import { confirmedIllustrationScheme } from './ip-illustration-scheme.js';
 import { button, icon } from './ui.js';
 
 const onboardingSlides = [
@@ -199,6 +201,7 @@ export function myPage() {
   return `<section class="hub-page my-hub">
     <div class="hub-head"><h1>我的</h1></div>
     <div class="my-menu">
+      <a class="my-menu-row" href="/account/">${icon('user',20)}<strong>账号与密码</strong>${icon('arrow',16)}</a>
       ${entries.map(([id,url,glyph,label])=>`<a class="my-menu-row" href="./${url}" data-nav="${id}">${icon(glyph,20)}<strong>${label}</strong>${icon('arrow',16)}</a>`).join('')}
       ${button('model-settings','设置',{glyph:'settings',classes:'my-menu-row'})}
     </div>
@@ -207,23 +210,16 @@ export function myPage() {
 }
 
 export function ipHubPage({ profiles, example, activeIpId = '' }) {
-  function roleCard(profile) {
-    const src = safeUrl(profile.image || '', true);
-    const styleBadge = profile.dna?.portraitStyle || '专属角色';
-    const hasViews = Boolean(profile.dna?.views);
+  function showcaseCard(profile) {
     const selected = activeIpId === profile.id;
-    return `<article class="ip-role-card ${selected ? 'is-selected' : ''}">
-      <div class="ip-role-visual" style="background:${profile.colors?.pale || '#f3efe9'}">
-        ${src ? `<img src="${esc(src)}" alt="${esc(profile.name)}">` : `<span class="ip-role-letter">${esc(profile.name.slice(0, 1))}</span>`}
-        <span class="ip-role-style">${esc(styleBadge)}${hasViews ? ' · 三视图' : ''}</span>
-      </div>
-      <div class="ip-role-body">
-        <h3>${esc(profile.name)}</h3>
-        <p>${esc(profile.note || profile.dna?.appearance || '已保存的个人角色形象')}</p>
-        <div class="ip-role-actions">
-          ${button('ip-use-for-article', selected ? '当前使用中' : '用于配图', { value:profile.id, classes:'btn primary small', glyph:'spark' })}
-          ${button('ip-studio-open', '查看详情', { value:profile.id, classes:'btn small' })}
-        </div>
+    const scheme=confirmedIllustrationScheme(profile);
+    return `<article class="ip-showcase-card ${selected ? 'is-selected' : ''}">
+      ${renderIpPanoramaHtml(profile)}
+      <div class="ip-showcase-actions">
+        ${button('ip-use-for-article', selected ? '当前文章使用中 · 去配图' : '套用到当前文章', { value:profile.id, classes:'btn primary small', glyph:'spark' })}
+        ${button('ip-export-card', '保存资产卡', { value:profile.id, classes:'btn small', glyph:'download' })}
+        ${button('ip-studio-open', '编辑 / 换色', { value:profile.id, classes:'btn small', glyph:'edit' })}
+        ${button('ip-illustration-open', scheme?.board ? '配图画板 · 已确认' : '设置文章配图画板', { value:profile.id, classes:'btn small', glyph:'image' })}
       </div>
     </article>`;
   }
@@ -233,27 +229,22 @@ export function ipHubPage({ profiles, example, activeIpId = '' }) {
     <div class="hub-head">
       <div>
         <h1>我的 IP</h1>
-        <p>管理用在文章配图里的角色形象。</p>
+        <p>传一张图或写一句角色描述，选画风、定标准色卡，自动生成个人 IP 数字资产全景卡并联动公众号全套排版与配图。</p>
       </div>
       ${button('ip-studio-new', '新建 IP', { glyph:'plus', classes:'btn primary' })}
     </div>
 
     <section class="hub-section" aria-labelledby="personal-ip-heading">
       <div class="hub-section-head">
-        <h2 id="personal-ip-heading">我的专属 IP（${profiles.length}）</h2>
-        <small>可建多个角色，配图时一键切换</small>
+        <h2 id="personal-ip-heading">我的专属 IP 资产卡（${profiles.length}）</h2>
+        <small>套用到当前文章时会带入品牌配色、名片和已确认的配图方案。</small>
       </div>
-      ${profiles.length ? `<div class="ip-role-grid">
-        ${profiles.map(roleCard).join('')}
-        <button type="button" class="ip-role-add" data-action="ip-studio-new">
-          <span>${icon('plus', 22)}</span>
-          <strong>创建新 IP 角色</strong>
-          <small>真人或虚拟角色</small>
-        </button>
+      ${profiles.length ? `<div class="ip-showcase-list">
+        ${profiles.map(showcaseCard).join('')}
       </div>` : `<div class="ip-empty-hero">
         <div class="ip-empty-art"><div class="character-art" style="--char-x:0%;--char-y:0%;--char-bg:#e9bc59"></div></div>
-        <h3>创建真人或虚拟 IP</h3>
-        <p>真人 IP 上传清晰照片，虚拟 IP 描述角色或提供形象参考。选定主形象后，可生成三视图和场景样张，以后写文章时直接选用。</p>
+        <h3>30 秒生成你的个人 IP 数字资产全景卡</h3>
+        <p>用参考图或文字建立角色，保存资产卡后为它设置文章画风和配图样图。</p>
         <div class="ip-empty-btns">
           ${button('ip-studio-new', '创建我的第一个 IP', { glyph:'plus', classes:'btn primary' })}
           ${button('ip-demo', '先看官方示例效果', { value:example.id, classes:'btn' })}

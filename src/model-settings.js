@@ -11,7 +11,10 @@ export async function openModelSettings({showDialog,button}) {
       </ol>
     </div>
     <p class="model-settings-summary" data-model-summary>正在读取连接状态…</p>
-    <label class="field">百炼通用 API Key<input name="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="粘贴百炼通用 API Key" aria-describedby="model-key-hint"></label>
+    <div class="studio-upload">
+      <label class="field">百炼通用 API Key<input name="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="粘贴百炼通用 API Key" aria-describedby="model-key-hint"></label>
+      <button type="button" class="btn small" data-model-paste style="margin-bottom:10px">粘贴</button>
+    </div>
     <p class="hint" id="model-key-hint">默认北京地域。验证通过后自动开启 AI 改写、选题成稿与配图生成。</p>
     <details class="model-settings-extra"><summary>其他地域或专属空间（选填）</summary>
       <label class="field">API Key 所属地域<select name="region" disabled></select></label>
@@ -21,7 +24,7 @@ export async function openModelSettings({showDialog,button}) {
     <div class="dialog-actions model-settings-actions">
       <button type="button" data-model-clear class="btn quiet" hidden>断开当前 Key</button>
       ${button('close','稍后再说',{classes:'btn'})}
-      <button type="button" data-model-test class="btn" disabled>测试连接</button>
+      <button type="button" data-model-test class="btn" disabled>测试百炼连接</button>
       <button type="submit" class="btn primary" disabled>验证并保存</button>
     </div>
   </form>`,'model-settings-dialog');
@@ -50,7 +53,10 @@ export async function openModelSettings({showDialog,button}) {
     workspace.value=data.workspace;
     key.placeholder=data.saved?'已保存；填入新 Key 可替换':'粘贴百炼通用 API Key';
     const where=data.saved?'本机已保存 Key':data.configured?'当前使用环境配置的 Key':'等待填写 API Key';
-    form.querySelector('[data-model-summary]').textContent=where+' · 写作 '+data.activeModel+' · 配图 '+data.standardImageModel+' / '+data.imageModel;
+    const localModels=[data.testModels?.text && '写作 '+data.testModels.text,data.testModels?.image && '配图 '+data.testModels.image].filter(Boolean);
+    form.querySelector('[data-model-summary]').textContent=localModels.length
+      ? 'Magpie 本机测试 · '+localModels.join(' · ')
+      : where+' · 写作 '+data.activeModel+' · 配图 '+data.standardImageModel+' / '+data.imageModel;
     controls();
   }
   async function run(action) {
@@ -75,6 +81,17 @@ export async function openModelSettings({showDialog,button}) {
     finally {busy=false; controls();}
   }
   key.oninput=controls;
+  form.querySelector('[data-model-paste]').onclick=async()=>{
+    try {
+      const text=(await navigator.clipboard.readText()).trim();
+      if (text) {key.value=text; controls(); feedback.textContent='已从剪贴板填入，点击「验证并保存」即可。';}
+      else {key.focus(); feedback.textContent='剪贴板为空，请复制完整的 API Key。';}
+    } catch {
+      key.type='text';
+      key.focus();
+      feedback.textContent='已切换明文输入框，可直接长按或快捷键粘贴。';
+    }
+  };
   form.onsubmit=event=>{event.preventDefault(); run('save');};
   test.onclick=()=>run('test');
   clear.onclick=()=>run('reset');

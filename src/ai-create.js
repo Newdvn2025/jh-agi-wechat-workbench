@@ -1,6 +1,7 @@
 import { colorsFor } from './appearance.js';
 import { palettes } from './catalog.js';
 import { esc, safeUrl } from './document.js';
+import { confirmedIllustrationScheme, illustrationStyles } from './ip-illustration-scheme.js';
 import { readinessCard } from './mobile-hub.js';
 import { papers } from './paper.js';
 import { button, icon } from './ui.js';
@@ -90,9 +91,14 @@ function renderStyleDrawer({ draft, themes }) {
 function renderIllustrateDrawer({ draft, customIps, selectedIpId, busy }) {
   const shots = draft.illustrationPlan?.shots || [];
   const insertedCount = shots.filter(s => s.image && draft.markdown.includes(s.image)).length;
-  const ungeneratedCount = shots.filter(s => !s.image).length;
+  const ungeneratedCount = shots.filter(s => !s.image && s.sceneType!=='screenshot').length;
   const isBusy = Boolean(busy && busy.kind !== 'format');
   const selectedIp = customIps.find(item => item.id === selectedIpId);
+  const scheme = confirmedIllustrationScheme(selectedIp);
+  const ipCfg = draft.quickStyle?.ip;
+  const brandColorsOn = Boolean(selectedIp && draft.quickStyle?.colors);
+  const headerOn = Boolean(selectedIp && ipCfg && ipCfg.header !== false);
+  const footerOn = Boolean(selectedIp && ipCfg && ipCfg.footerLayout && ipCfg.footerLayout !== 'none');
 
   return `<div class="drawer-body">
     <div class="drawer-group">
@@ -118,11 +124,27 @@ function renderIllustrateDrawer({ draft, customIps, selectedIpId, busy }) {
           <strong>30秒建IP</strong>
         </button>
       </div>
+      ${selectedIp ? `<div class="ip-scheme-status">
+        <span>${scheme ? '已套用配图方案 · '+esc(illustrationStyles[scheme.style].label) : '文章配图沿用头像画风'}</span>
+        ${button('ip-illustration-open',scheme?.board?'查看配图画板':'设置配图画板',{value:selectedIp.id,classes:'text-btn',attrs:isBusy?'disabled':''})}
+      </div>` : ''}
+      ${selectedIp ? `<div class="ip-linkage-bar" aria-label="公众号品牌联动组件">
+        <span class="ip-linkage-label">已联动场景：</span>
+        <button type="button" class="ip-linkage-pill ${brandColorsOn ? 'on' : ''}" data-action="ai-toggle-ip-fixture" data-value="colors" aria-pressed="${brandColorsOn}">
+          <i style="background:${selectedIp.colors?.color || '#311d92'}"></i><span>品牌四色</span>
+        </button>
+        <button type="button" class="ip-linkage-pill ${headerOn ? 'on' : ''}" data-action="ai-toggle-ip-fixture" data-value="header" aria-pressed="${headerOn}">
+          <span>开篇名片</span>
+        </button>
+        <button type="button" class="ip-linkage-pill ${footerOn ? 'on' : ''}" data-action="ai-toggle-ip-fixture" data-value="footer" aria-pressed="${footerOn}">
+          <span>文末关注卡</span>
+        </button>
+      </div>` : ''}
     </div>
 
     <div class="drawer-group">
       <div class="drawer-group-head">
-        <strong>2. ${shots.length ? `将在这 ${shots.length} 处落位（已插 ${insertedCount} 张）` : '自动规划开篇、章节与文末配图'}</strong>
+        <strong>2. ${shots.length ? `将在这 ${shots.length} 处落位（已插 ${insertedCount} 张）` : scheme ? '按正文匹配配图类型' : '自动匹配「实操小剧场 / 干货指点图」'}</strong>
         ${shots.length ? button('ai-plan-shots', '重排位置', { classes:'text-btn', attrs:isBusy ? 'disabled' : '' }) : ''}
       </div>
 
@@ -131,23 +153,24 @@ function renderIllustrateDrawer({ draft, customIps, selectedIpId, busy }) {
       ${shots.length ? `<div class="drawer-shot-list">
         ${shots.map(shot => {
           const placed = Boolean(shot.image && draft.markdown.includes(shot.image));
+          const sceneBadge = shot.sceneLabel || slotNames[shot.kind] || '插图';
           return `<div class="drawer-shot-row ${placed ? 'is-placed' : ''}">
             <button type="button" class="drawer-shot-locate" data-action="ai-jump-shot" data-value="${esc(shot.id)}">
-              <div class="ai-shot-thumb">${shot.image ? `<img src="${esc(shot.image)}" alt="">` : `<span>${slotNames[shot.kind] || '插图'}</span>`}</div>
+              <div class="ai-shot-thumb">${shot.image ? `<img src="${esc(shot.image)}" alt="">` : `<span>${esc(slotNames[shot.kind] || '插图')}</span>`}</div>
               <div class="ai-shot-meta">
-                <strong><span class="ai-shot-badge">${slotNames[shot.kind] || '插图'}</span>${esc(shot.heading)}</strong>
+                <strong><span class="ai-shot-badge">${esc(sceneBadge)}</span>${esc(shot.heading)}</strong>
                 <small>${placed ? '✓ 已插在正文 · 点此查看' : esc(shot.placement)}</small>
               </div>
             </button>
             <div class="ai-shot-btns">
-              ${button('ai-gen-shot', shot.image ? '重绘' : '生图', { value:shot.id, classes:'btn small', attrs:isBusy ? 'disabled' : '' })}
-              <label class="btn small ai-upload-shot">换图
+              ${shot.sceneType==='screenshot'?'':button('ai-gen-shot', shot.image ? '重绘' : '生图', { value:shot.id, classes:'btn small', attrs:isBusy ? 'disabled' : '' })}
+              <label class="btn small ai-upload-shot">${shot.sceneType==='screenshot'?'上传真实截图':'换图'}
                 <input type="file" class="sr-only" data-ai-shot-upload="${esc(shot.id)}" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp" ${isBusy ? 'disabled' : ''}>
               </label>
             </div>
           </div>`;
         }).join('')}
-      </div>` : `<p class="hint">AI 会阅读文章结构，挑出最需要画面的段落，生成后直接插进对应位置。</p>`}
+      </div>` : `<p class="hint">${scheme ? '按段落内容匹配配图类型，生成后插入正文。' : selectedIp ? `用「${esc(selectedIp.name)}」的形象，按段落内容匹配可解释观点的画面。` : 'AI 会阅读文章结构，挑出最需要画面的段落，生成后直接插进对应位置。'}</p>`}
     </div>
 
     <div class="drawer-primary-bar">

@@ -15,7 +15,7 @@ export function articleKey(markdown) {
   return markdown.length+'-'+(hash>>>0).toString(36);
 }
 
-export function generateStudioShots({title,markdown,ip,slots,visualStyle,curatedDemo,ordinary}) {
+export function generateStudioShots({title,markdown,ip,slots,visualStyle,curatedDemo,ordinary,illustrationScheme}) {
   const usesCurated = curatedDemo && ip.name===demoIp.name && ip.anchors===demoIp.anchors;
   const footers = {
     follow:'为文末关注图留一个干净的文字区，由编辑后期排入一句关注理由。角色用邀请式动作，图中不模拟可点击的按钮和账号界面。',
@@ -25,7 +25,7 @@ export function generateStudioShots({title,markdown,ip,slots,visualStyle,curated
   };
   return planIllustrations({
     title,markdown,ip:ordinary?{}:ip,slots,style:visualStyle==='跟随 IP 风格' ? '' : visualStyle,
-    shots:usesCurated ? demoShots : [],
+    shots:usesCurated ? demoShots : [],scheme:ordinary ? null : illustrationScheme,
   }).map(shot=>!ordinary && shot.kind==='ending' && footers[ip.footerLayout] ? {
     ...shot,prompt:shot.prompt+'\n文末用途：'+footers[ip.footerLayout],
   } : shot);

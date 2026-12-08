@@ -30,7 +30,7 @@ function normalizeKey(input) {
   return key;
 }
 
-export function modelSettings(env,{path=settingsPath,fetcher=fetch}={}) {
+export function modelSettings(env,{path=settingsPath,fetcher=fetch,testModels={}}={}) {
   const envWorkspace=env.DASHSCOPE_WORKSPACE_ID || '';
   const defaults={
     apiKey:env.PAPERROOM_AI_API_KEY || env.DASHSCOPE_API_KEY || '',
@@ -66,6 +66,7 @@ export function modelSettings(env,{path=settingsPath,fetcher=fetch}={}) {
       region:setup.region, workspace:setup.workspace, model:setup.model, activeModel:active.model,
       regions:Object.entries(regions).map(([id,{label}])=>({id,label})),
       imageModel,standardImageModel,
+      testModels,
     };
   }
   function validate(input,saved) {

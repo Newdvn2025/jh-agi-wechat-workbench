@@ -1,11 +1,14 @@
-import { esc } from './document.js';
-import { ipFooters, ipHeaders } from './ip-placements.js';
+import { esc, safeUrl } from './document.js';
+import { ipCreatorDialogBody, ipStyleExample, renderIpPlacementOptions } from './ip-card.js';
+import { articleIllustrationPatterns, articleIllustrationRules, illustrationBoardPatterns, illustrationStyles } from './ip-illustration-scheme.js';
+import { ipFooter, isIpStarFooter, ipFooters, ipHeaders } from './ip-placements.js';
+import { starPosterDemo } from './ip-star-poster.js';
 import { button, icon } from './ui.js';
 
 const shotLabels = { opening:'开篇', chapter:'章节', ending:'文末' };
 const imageStyles = ['跟随 IP 风格','手绘解释图','编辑插画','纸雕拼贴','复古双色印刷','柔和 3D'];
-const input = (label, key, value, { lines = 0, placeholder = '', limit = 120 } = {}) => {
-  const attrs = `data-studio-field="${key}" maxlength="${limit}" placeholder="${esc(placeholder)}"`;
+const input = (label, key, value, { lines = 0, placeholder = '', limit = 120, namespace = 'studio' } = {}) => {
+  const attrs = `data-${namespace}-field="${key}" maxlength="${limit}" placeholder="${esc(placeholder)}"`;
   return `<label class="field">${label}${lines
     ? `<textarea rows="${lines}" ${attrs}>${esc(value)}</textarea>`
     : `<input type="text" ${attrs} value="${esc(value)}">`}</label>`;
@@ -59,7 +62,7 @@ function placementTab({ip}) {
     <legend>文章结尾</legend>
     ${selection('文末样式','footerLayout',ip.footerLayout,[['none','不显示'],...ipFooters])}
     ${input('文末标题','footerTitle',ip.footerTitle,{limit:80,placeholder:'例如：下次继续一起做排版'})}
-    ${input(ip.footerLayout==='star'?'星标步骤（每行一步）':'文末引导文案','cta',ip.cta,{lines:3,limit:220,placeholder:ip.footerLayout==='star'?'写下读者需要做的操作，一行写一步。':'说清楚为什么关注，或者写一句给读者的话。'})}
+    ${input(isIpStarFooter(ip.footerLayout)?'星标步骤（每行一步）':'文末引导文案','cta',ip.cta,{lines:3,limit:220,placeholder:isIpStarFooter(ip.footerLayout)?'写下读者需要做的操作，一行写一步。':'说清楚为什么关注，或者写一句给读者的话。'})}
     ${file('文末配图（可选）','footerImage',ip.footerImage)}
   </fieldset>`;
 }
@@ -72,8 +75,10 @@ function promptsTab(studio) {
     </select></label>
     ${!ordinary ? `<div class="studio-upload"><label class="field">使用我的 IP<select data-studio-profile><option value="">选择已有 IP</option>${studio.profiles.map(p=>'<option value="'+esc(p.id)+'" '+(studio.ip.profileId===p.id?'selected':'')+'>'+esc(p.name)+'</option>').join('')}</select></label>${button('ip-studio-create-for-article','新建 IP',{glyph:'plus',classes:'btn small'})}</div>` : ''}
     <div class="studio-toggles">${Object.entries(shotLabels).map(([id,name])=>check(name,id,slots.includes(id),'slot')).join('')}</div>
-    <label class="field">这组配图的画风<select data-studio-visual-style>${imageStyles.map(name=>
-      `<option ${visualStyle===name?'selected':''}>${name}</option>`).join('')}</select></label>
+    ${!ordinary && studio.illustrationScheme
+      ? '<p class="hint">使用已确认的 IP 配图方案 · '+esc(illustrationStyles[studio.illustrationScheme.style].label)+'</p>'
+      : `<label class="field">这组配图的画风<select data-studio-visual-style>${imageStyles.map(name=>
+        `<option ${visualStyle===name?'selected':''}>${name}</option>`).join('')}</select></label>`}
     </fieldset>
     <div class="studio-prompt-actions">${button('ip-studio-regenerate','生成配图方案',{glyph:'spark',classes:'btn primary small',attrs:busy?'disabled':''})}
     ${shots.length ? button('ip-studio-copy','复制全部',{glyph:'copy',classes:'btn small'})+button('ip-studio-download','下载清单',{glyph:'download',classes:'btn small'}) : ''}</div>
@@ -84,91 +89,81 @@ function promptsTab(studio) {
       <textarea rows="7" readonly aria-label="${esc((shot.heading || shot.placement)+'提示词')}">${esc(shot.prompt)}</textarea>
       ${shot.image ? `<p class="hint">${shot.inserted?'已固定插在正文对应位置':'已保存 · 待插入正文'}</p><img class="studio-result-image" src="${esc(shot.image)}" alt="${esc(shot.purpose)}"><a class="btn small" download href="${esc(shot.image)}">下载图片</a>` : ''}
       <div class="studio-prompt-actions">
-      ${!dirty ? button('ip-studio-generate-shot',shot.image?'重绘并替换':'生成并插入对应位置',{value:shot.id,classes:shot.image?'btn small':'btn primary small',attrs:busy?'disabled':''}) : ''}
+      ${!dirty && shot.sceneType==='screenshot' ? `<label class="btn small">上传真实截图
+        <input class="sr-only" type="file" data-studio-shot-upload="${esc(shot.id)}" accept="image/png,image/jpeg,image/webp" ${busy?'disabled':''}></label>`
+        : !dirty ? button('ip-studio-generate-shot',shot.image?'重绘并替换':'生成并插入对应位置',{value:shot.id,classes:shot.image?'btn small':'btn primary small',attrs:busy?'disabled':''}) : ''}
       ${shot.image && !shot.inserted && !studio.demo ? button('ip-studio-insert-shot','插入正文',{value:shot.id,classes:'btn small',attrs:busy?'disabled':''}) : ''}
       ${button('ip-studio-copy-shot','复制这张提示词',{value:shot.id,glyph:'copy',classes:'text-btn'})}
       ${!dirty ? button('ip-studio-jump','定位到预览',{value:shot.id,classes:'text-btn'}) : ''}</div></details>`).join('')}</div>`;
 }
 
-const portraitStyles = [
-  ['编辑手绘', '编辑手绘', '墨线留白 · 知识干货首选'],
-  ['柔和 3D', '柔和 3D', '温润立体 · 亲切有温度'],
-  ['纸雕拼贴', '纸雕拼贴', '肌理层次 · 文艺杂志感'],
-  ['复古双色印刷', '复古双色印刷', '鲜明利落 · 观点评论风'],
-  ['像素插画', '像素插画', '复古极客 · 科技数码风'],
-];
+export function ipProfileBody(studio) {
+  const boardStep=studio.creatorStep===2;
+  return `<nav class="ip-creator-steps" aria-label="IP 资产制作步骤">
+    ${button('ip-creator-card','01 资产卡',{classes:'btn small',attrs:(boardStep?'':'aria-current="step" ')+(studio.busy?'disabled':'')})}
+    ${button('ip-creator-board','02 配图画板',{classes:'btn small',attrs:(boardStep?'aria-current="step" ':'')+(studio.busy?'disabled':'')})}
+  </nav>${boardStep?ipIllustrationEditorBody(studio):ipCreatorDialogBody(studio)}`;
+}
 
-// Standalone 3-step guided IP builder used from「我的」and when the illustration drawer needs a new character.
-export function ipProfileBody(studio, advanced = false) {
-  const {ip, busy, designPrompt, profileId, candidates} = studio;
-  const real = ip.type === 'real';
-  const subjectReady = real ? ip.referencePhoto || ip.image : ip.referencePhoto || ip.appearance?.trim();
-  const currentStyle = ip.portraitStyle || '编辑手绘';
-  return `<div class="ip-profile-editor"><fieldset class="ip-profile-fields" ${busy?'disabled':''}>
-    <section class="ip-profile-basics">
-      <div class="ip-step-label"><span>1</span><strong>告诉我们这是怎样的 IP</strong></div>
-      ${selection('IP 类型','type',ip.type,[['real','真人 IP'],['virtual','虚拟 IP']])}
-      ${input('IP 名称','name',ip.name,{limit:40,placeholder:'例如：阿青老师 / 河湾小鸭'})}
-      ${input('IP 定位与用途','role',ip.role,{limit:100,placeholder:'例如：讲公众号写作，主要用于开篇和章节配图'})}
-      ${input(real ? '希望保留的外观（选填）' : '角色形象', 'appearance',ip.appearance,{lines:2,limit:280,placeholder:real ? '例如：短发、圆框眼镜、米色风衣' : '例如：一只戴红围巾、背帆布包的黄色小鸭'})}
-      <div class="ip-reference-grid">
-        <div>
-          ${file(real ? (ip.image ? '更换真人参考照（选填）' : '清晰真人参考照') : '角色形象参考（选填）','referencePhoto',ip.referencePhoto)}
-          ${ip.referencePhoto ? `<img src="${esc(ip.referencePhoto)}" alt="形象参考预览">` : ''}
-          <p class="hint">${real ? '选择一张五官清楚的照片。' : '提供角色的轮廓、比例和辨识特征。也可以只写描述。'}</p>
-        </div>
-        <div>
-          ${file('画风参考（选填）','styleReference',ip.styleReference)}
-          ${ip.styleReference ? `<img src="${esc(ip.styleReference)}" alt="画风参考预览">` : ''}
-          <p class="hint">参考色彩、材质和画法。</p>
-        </div>
-      </div>
+function ipIllustrationEditorBody(studio) {
+  const {ip,articleStyle,busy,boardStyle:style,boardDirection,boardReference,boardDrafts}=studio;
+  const board=boardDrafts[style];
+  const preview=safeUrl(board?.board || '',true);
+  const hasAvatar=Boolean(ip.image || ip.referencePhoto);
+  const legacy=preview && board.rules!==articleIllustrationRules;
+  const footer=ipFooter(ip,ip.image || ip.referencePhoto,articleStyle.colors);
+  const fullPoster=ip.footerLayout==='starposter';
+  if (footer) footer.style.margin='0';
+  return `<div class="ip-illustration-editor ip-creator-form">
+    <div class="ip-step-label"><strong>正文配图画风</strong></div>
+    <div class="ip-style-cards ip-style-examples" role="radiogroup" aria-label="正文配图画风">
+      ${Object.entries(illustrationStyles).map(([id,item])=>`<label class="ip-style-card ${id===style?'on':''}">
+        <input type="radio" name="board-style" class="sr-only" data-ip-illustration-style value="${id}" ${id===style?'checked':''} ${busy?'disabled':''}>
+        <img src="${esc(item.example ? import.meta.env.BASE_URL+'ip-style-examples/'+item.example : ipStyleExample(ip.portraitStyle))}" alt="">
+        <strong>${esc(item.label)}</strong>
+      </label>`).join('')}
+    </div>
+    <label class="field ip-upload-label">自定义画风参考图（选填）
+      <input type="file" data-studio-image="boardReference" accept="image/png,image/jpeg,image/webp" ${busy?'disabled':''}>
+    </label>
+    ${boardReference ? `<div class="ip-board-reference"><img src="${esc(safeUrl(boardReference,true))}" alt="已选画风参考">
+      ${button('ip-board-remove-reference','移除参考图',{classes:'btn small',attrs:busy?'disabled':''})}</div>` : ''}
+    <label class="field">调整这套画法（选填）
+      <textarea rows="2" maxlength="280" data-ip-board-direction ${busy?'disabled':''} placeholder="例如：减少颜色、放大标签、增加留白">${esc(boardDirection)}</textarea>
+    </label>
+    <figure class="ip-illustration-board">
+      <figcaption>${legacy?'当前配图画板':'五类示意图 · 同一个案例和画风'}</figcaption>
+      ${preview ? '<img class="ip-illustration-preview" src="'+esc(preview)+'" alt="正文配图类型的对照画板">' : ''}
+      <ol class="ip-board-patterns" aria-label="从左到右、从上到下的配图类型">
+        ${(legacy?illustrationBoardPatterns:articleIllustrationPatterns).map(({id,label})=>
+          '<li>'+esc(label)+(id==='screenshot'?' · 使用真实界面':'')+'</li>').join('')}
+      </ol>
+    </figure>
+    <p class="hint" role="status" data-ip-board-status>${esc(studio.boardMessage || (legacy?'重绘后会使用新的文章配图规则。':'确认后，文章会沿用这套画法并按内容选图。'))}</p>
+    <button type="button" class="btn" data-action="ip-illustration-generate" ${busy || !hasAvatar?'disabled':''}>${preview?'按要求重绘画板':'生成配图画板'}</button>
+    <section class="ip-board-footer">
+      <div data-ip-placement-options>${renderIpPlacementOptions(studio,'footer')}</div>
+      <h3>${fullPoster && !ip.footerPoster?'效果示例 · 净弘AGI':'当前文末预览'}</h3>
+      <div data-ip-footer-live>${fullPoster && !ip.footerPoster
+        ? `<img class="ip-star-poster-demo" src="${esc(starPosterDemo)}" alt="角色破框的关注星标海报示例">`
+        : footer?.outerHTML || '当前未设置文末收尾。'}</div>
+      ${fullPoster ? `<p class="hint">AI 会用你的头像、账号名和品牌色，生成一张完整海报。</p>` : `<label class="field">角色配图（选填）
+        <input type="file" data-studio-image="footerImage" accept="image/png,image/jpeg,image/webp" ${busy?'disabled':''}>
+      </label>`}
+      ${isIpStarFooter(ip.footerLayout)?button('ip-board-footer-generate',fullPoster
+        ? ip.footerPoster?'重绘整张星标海报':'AI 生成整张星标海报'
+        : ip.footerImage?'重绘星标插画':'生成星标插画',{
+        classes:'btn small',glyph:'spark',attrs:busy || !hasAvatar || (fullPoster && !ip.name.trim())?'disabled':'',
+      }):''}
+      ${(fullPoster ? ip.footerPoster : ip.footerImage) ? button('ip-studio-remove-image',fullPoster?'移除海报':'移除角色配图',{
+        value:fullPoster?'footerPoster':'footerImage',classes:'btn small',attrs:busy?'disabled':'',
+      }) : ''}
     </section>
-    <section class="ip-profile-art">
-      <div class="ip-step-label"><span>2</span><strong>生成候选，选定主形象</strong></div>
-      <div class="ip-style-cards" role="radiogroup" aria-label="画风选择">
-        ${portraitStyles.map(([id, label, desc]) => {
-          const on = currentStyle === id;
-          return `<label class="ip-style-card ${on ? 'on' : ''}">
-            <input type="radio" class="sr-only" name="portrait-style" data-studio-field="portraitStyle" value="${esc(id)}" ${on ? 'checked' : ''}>
-            <strong>${esc(label)}</strong><small>${esc(desc)}</small>
-          </label>`;
-        }).join('')}
-      </div>
-      <div class="studio-prompt-actions">
-        ${button('ip-studio-generate-asset',candidates.length ? '再生成一个方案' : '生成形象方案',{value:'avatar',glyph:'spark',classes:'btn small',attrs:!busy && subjectReady?'':'disabled'})}
-      </div>
-      <div class="ip-candidate-grid">
-        ${[...new Set([ip.image,...candidates].filter(Boolean))].map((src,index)=>`<button type="button" class="ip-candidate ${ip.image===src?'on':''}" data-action="ip-studio-pick-avatar" data-value="${esc(src)}" aria-pressed="${ip.image===src}" ${busy?'disabled':''}>
-          <img src="${esc(src)}" alt="形象方案 ${index+1}"><span>${ip.image===src?'已选为主形象':'选为主形象'}</span>
-        </button>`).join('')}
-      </div>
-      <div class="ip-step-label"><span>3</span><strong>查看三视图与配图样张</strong></div>
-      <p class="hint">保存后，「我的 IP」会保留角色设定、选定的主形象，以及已生成的三视图和样张。文章配图会使用主形象、三视图和角色设定。</p>
-      <div class="studio-prompt-actions">
-        ${button('ip-studio-generate-asset',ip.views ? '重新生成三视图' : '生成全身三视图',{value:'views',classes:'btn small',attrs:busy||!ip.image?'disabled':''})}
-        ${button('ip-studio-generate-asset',ip.samples?.length ? '再生成一张样张' : '生成场景样张',{value:'sample',classes:'btn small',attrs:busy||!ip.image?'disabled':''})}
-      </div>
-      ${ip.views ? `<img class="studio-result-image" src="${esc(ip.views)}" alt="角色正面、侧面与背面设定图">` : ''}
-      ${ip.samples?.length ? `<div class="ip-candidate-grid">${ip.samples.map((src,index)=>`<img class="studio-result-image" src="${esc(src)}" alt="场景样张 ${index+1}">`).join('')}</div>` : ''}
-    </section>
-    <details class="ip-profile-more" ${advanced ? 'open' : ''}>
-      <summary>进阶锚点设定（可选）</summary>
-      ${input('栏目一句话介绍','bio',ip.bio,{limit:100,placeholder:'例如：每周拆解一篇公众号写作实战'})}
-      ${input('必须保留的元素','anchors',ip.anchors,{limit:200,placeholder:'例如：圆框眼镜、帆布包'})}
-      ${input('画风细节补充','style',ip.style,{limit:160,placeholder:'例如：细线条，保留大面积留白'})}
-      ${input('可以变化的部分','variation',ip.variation,{limit:160,placeholder:'例如：姿势、动作和场景随文章变化'})}
-      ${input('避免出现的改动','avoid',ip.avoid,{limit:160,placeholder:'例如：不加帽子，不出现其他角色'})}
-      <div class="studio-prompt-actions">${button('ip-studio-design-prompt','生成设定图提示词',{glyph:'spark',classes:'btn small'})}
-      ${designPrompt ? button('ip-studio-copy-design','复制',{glyph:'copy',classes:'btn small'}) : ''}</div>
-      ${designPrompt ? `<label class="field">角色设定图提示词<textarea rows="6" data-studio-design-prompt readonly>${esc(designPrompt)}</textarea></label>` : ''}
-    </details>
-    </fieldset>
     <div class="ip-profile-actions">
       <p class="hint" data-studio-feedback role="status"></p>
-      ${profileId ? button('ip-delete','删除',{value:profileId,classes:'btn quiet',glyph:'trash'}) : ''}
-      ${button('close','取消',{classes:'btn'})}
-      ${button('ip-studio-save',studio.returnToArticle || studio.returnToAi ? '保存并用于配图' : '保存我的 IP',{glyph:'check',classes:'btn primary',attrs:busy?'disabled':''})}
+      ${button('ip-creator-card','上一步',{classes:'btn',attrs:busy?'disabled':''})}
+      ${button('ip-illustration-confirm','确认并保存整套 IP',{glyph:'check',classes:'btn primary',
+        attrs:busy || !preview || studio.boardInputsChanged?'disabled':''})}
     </div>
   </div>`;
 }

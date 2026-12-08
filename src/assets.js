@@ -15,6 +15,18 @@ export async function storeAsset(image,{draftId,kind,name,shotId}={}) {
   return asset;
 }
 
+export async function generateIllustration(input,{whiteBackground=false}={}) {
+  if (!whiteBackground) return requestAI('images',input);
+  const result=await requestAI('images',{...input,store:false});
+  const image=await imageDataUrl(result.image,{mime:'image/jpeg',maxWidth:1800,maxBytes:2_000_000});
+  try {
+    const asset=await storeAsset(image,input);
+    return {image:asset.src,asset};
+  } catch {
+    return {image,warning:'图片已生成，请保存备份。本地配图库暂时无法写入。'};
+  }
+}
+
 export function imageDataUrl(source,{mime='image/png',maxWidth=1600,maxBytes=1_000_000}={}) {
   return new Promise((resolve,reject)=>{
     const image=new Image();

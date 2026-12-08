@@ -1,21 +1,29 @@
 import { openPublishDialog } from './publish-flow.js';
 import { openFooterSettings } from './footer-settings.js';
-import { imageDataUrl, listAssets, storeAsset } from './assets.js';
+import { generateIllustration, imageDataUrl, listAssets, storeAsset } from './assets.js';
 import { paperSurface } from './paper.js';
 import { openSettings } from './settings.js';
 import './styles.css';
 import './gallery.css';
 import './studio.css';
 import './ai-create.css';
+import './ip-card.css';
 import { aiCreateView, editableParagraphs } from './ai-create.js';
+import { IP_STYLES, avatarBackgroundPrompt, buildIpPaletteChoices, derivePersonalDna, exportIpPanoramaPng, renderIpPanoramaHtml, renderIpPlacementOptions, selectedAvatarReference, styleMetaFor } from './ip-card.js';
+import { ipFooters, ipHeaders, ipWithFooterLayout, isIpStarFooter } from './ip-placements.js';
+import { generateStarPoster } from './ip-star-poster.js';
 import { articleStage, articlesPage, backToMe, ipHubPage, myPage, welcomeModalBody } from './mobile-hub.js';
 import { localFormat } from './format-preserve.js';
 import { prepareWechatArticle } from './wechat-article.js';
 import { wechatDarkFrame } from './wechat-preview.js';
-import { characterStyle, colorsFor, contrast, extractIp, paletteIdeas } from './appearance.js';
+import { characterStyle, colorRoles, colorsFor, contrast, extractIp, paletteIdeas } from './appearance.js';
 import { labBody } from './style-ui.js';
 import { openFormatDialog, requestAI } from './format-ui.js';
 import { illustrationOffset } from './ip-prompts.js';
+import { articleIllustrationPatterns, articleIllustrationReferences, articleIllustrationRules, confirmedIllustrationScheme, illustrationBoardPrompt, illustrationPatterns, illustrationStyles, illustrationStylePrompt } from './ip-illustration-scheme.js';
+import { avatarGridCell, avatarGridPrompt, avatarStyleCount, avatarStyleSheet, avatarStyles, finalAvatarPrompt, squareAvatarImage } from './ip-avatar-styles.js';
+import { ipAssetKinds, ipAssetPrompt, ipAssetStatuses, normalizeIpAssetProject } from './ip-asset-workbench.js';
+import { downloadIpAssetOverview, downloadIpAssetPack } from './ip-asset-export.js';
 import { ipProfileBody, ipStudioBody } from './ip-studio-ui.js';
 import { articleKey, demoIp, ipTutorial, originalStudioSlots, fitStudioImage, generateStudioShots, ipDesignPrompt, ipIdentityPrompt, promptPacket, studioLayout, studioPreview } from './ip-studio.js';
 import { aiSampleSource, characters, compositions, defaults, demo, demoCharacter, materials, styleSample, themes } from './catalog.js';
@@ -31,7 +39,31 @@ import {
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
 const toast = document.querySelector('#toast');
-const storageKey = 'paperroom.workspace.v1';
+const workspaceId = document.querySelector('meta[name="paperroom-workspace"]')?.content;
+const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+if (!workspaceId && !isLocal) {
+  app.textContent = '工作区加载失败，请重新打开工作台。';
+  throw new Error('Missing account workspace');
+}
+const storageKey = 'paperroom.workspace.v2.' + (workspaceId || 'local');
+
+if (workspaceId) {
+  const checkWorkspace = async () => {
+    try {
+      const response = await fetch('/api/auth/email', { signal:AbortSignal.timeout(5000) });
+      if (response.ok && (await response.json()).workspaceId !== workspaceId) {
+        app.replaceChildren();
+        location.replace('/account/');
+      }
+    } catch { /* A temporary connection failure does not replace the open workspace. */ }
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void checkWorkspace();
+  });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) void checkWorkspace();
+  });
+}
 const builtins = [
   ...[...themes].sort((a,b)=>Number(Boolean(b.featured))-Number(Boolean(a.featured)))
     .map(item => ({ ...item, kind:'quick', style:styleFor(item) })),
@@ -45,12 +77,12 @@ const createDraft = (title, markdown = '', blocks = [], style = defaults) => ({
 });
 
 function loadWorkspace() {
-  const first = createDraft('海边手记', demo);
+  const first = createDraft('未命名文章');
   const initial = { drafts:[first], active:first.id, templates:[], favorites:[], recent:[], ipFavorites:[], plans:[], customIps:[], topics:[], columns:[] };
   try {
     const entry = JSON.parse(localStorage.getItem(storageKey));
     if (entry?.drafts?.some(d => d.id===entry.active)) return { ...initial, ...entry };
-  } catch { /* Start with the example when local data is unavailable. */ }
+  } catch { /* Start with an empty workspace when local data is unavailable. */ }
   return initial;
 }
 
@@ -120,8 +152,9 @@ window.addEventListener('popstate', () => navigate(readRoute(), false));
 
 function draftSelectedIpId(draft = active()) {
   const candidate = draft.selectedIpId ?? draft.quickStyle?.ip?.profileId ?? draft.illustrationPlan?.ipId ?? '';
-  return state.customIps.some(ip => ip.id === candidate) ? candidate : '';
+  return reusableIps().some(ip => ip.id === candidate) ? candidate : '';
 }
+const reusableIps = () => state.customIps;
 
 function render() {
   const draft = active();
@@ -136,7 +169,7 @@ function render() {
       draft, step:aiStep, source, instruction, intentMode:draft.aiIntent || '',
       busy:aiBusy, genStage, genError, modelStatus, readinessExpanded,
       themes:allTemplates().filter(t => t.kind === 'quick'),
-      customIps:state.customIps, selectedIpId:draftSelectedIpId(draft),
+      customIps:reusableIps(), selectedIpId:draftSelectedIpId(draft),
       activeDrawer:aiDrawer, editingParaIndex, copiedGuide, allDrafts:state.drafts,
       columns:state.columns,
       resumableDrafts:state.drafts.filter(item=>item.aiSource?.trim() || (item.markdown!==demo && item.markdown.trim()))
@@ -573,7 +606,7 @@ function editColumn(id) {
     ${field('读者定位（选填）','audience',column?.audience || '','maxlength="160"')}
     <label class="field">文章结构（选填）<textarea name="structure" rows="3" maxlength="500">${esc(column?.structure || '')}</textarea></label>
     ${select('排版模板','themeId',allTemplates().filter(item=>item.kind==='quick'))}
-    ${select('默认 IP','ipId',state.customIps)}
+    ${select('默认 IP','ipId',reusableIps())}
     <label class="field">文末引导（选填）<textarea name="ending" rows="2" maxlength="180">${esc(column?.ending || '')}</textarea></label>
     ${column ? button('column-delete','删除栏目',{value:id,classes:'text-btn'}) : ''}
   `,data=>{
@@ -603,7 +636,7 @@ function applyColumn(id) {
       if (column.ending) draft[key]={...draft[key],ending:column.ending,
         ...(draft[key].ip ? {ip:{...draft[key].ip,cta:column.ending,footerLayout:'follow'}} : {})};
     }
-    if (state.customIps.some(item=>item.id===column.ipId)) {
+    if (reusableIps().some(item=>item.id===column.ipId)) {
       selectDraftIp(column.ipId,draft);
       if (column.ending) for (const key of ['quickStyle','freeStyle']) {
         Object.assign(draft[key].ip,{cta:column.ending,footerLayout:'follow'});
@@ -882,6 +915,7 @@ function saveIpStyle() {
     id,name,kind:'我的 IP',note:'自定义的文章配色与角色样式。',image:profile.image,
     colors:colorsFor(style),style:structuredClone(style),ideas:ideas.map(idea=>structuredClone(idea)),
     ...(profile.dna ? {dna:{...profile.dna,name}} : {}),
+    ...(profile.project ? {project:profile.project,profileStep:profile.profileStep} : {}),
   };
   state.customIps = [saved,...state.customIps.filter(item=>item.id!==id)];
   lab.profile = saved;
@@ -942,7 +976,7 @@ async function openArticleFooter({flow=false}={}) {
   } catch { /* Text and manual configuration still work. */ }
   if (active()!==draft || !dialog.open) return;
   openFooterSettings({
-    showDialog,button,source,style:draft[mode+'Style'],
+    showDialog,button,source,style:draft[mode+'Style'],draftId:draft.id,
     footerAssets:assets.map(asset=>({name:asset.name || '已保存图片',src:asset.src})),
     onStoreImage:async(img,{name}={})=>(await storeAsset(img,{draftId:draft.id,kind:'footer',name})).src,
     onApply:style=>{
@@ -1037,7 +1071,7 @@ function insertLibraryAsset(id) {
   notify('已插入当前文章');
 }
 
-async function openIpStudio({profile,isDemo=false,profileOnly=false,flow=false,returnToArticle=false,returnToAi=false} = {}) {
+async function openIpStudio({profile,isDemo=false,profileOnly=false,flow=false,returnToArticle=false,returnToAi=false,creatorStep=1} = {}) {
   const draft=active();
   const target=activeEditorMode();
   if (!isDemo && !profileOnly && !profile) {
@@ -1054,29 +1088,59 @@ async function openIpStudio({profile,isDemo=false,profileOnly=false,flow=false,r
   const source = isDemo ? characters.find(c=>c.id==='duck') : profile;
   const image = source?.image || oldIp.image || oldIp.referencePhoto || (source && characters.includes(source)
     ? (await characterReference(source.id,160)).toDataURL('image/webp',.82) : '');
+  const defaultPortraitStyle = profileOnly
+    ? (IP_STYLES.some(s => s.id === oldIp.portraitStyle) ? oldIp.portraitStyle : IP_STYLES[0].id)
+    : '编辑手绘';
   const defaultIp = { name:source?.name || '',role:'',bio:source?.note || '',appearance:source?.trait || '',
-    anchors:'',style:'',portraitStyle:'编辑手绘',avoid:'',variation:'',header:true,chapters:true,headerLayout:'masthead',footerLayout:'follow',
+    anchors:'',style:'',portraitStyle:defaultPortraitStyle,avoid:'',variation:'',
+    header:true,chapters:!profileOnly,headerLayout:profileOnly ? 'ipcard' : 'masthead',footerLayout:profileOnly ? 'starposter' : 'follow',
     tagline:'',footerTitle:'',cta:!profile && !profileOnly ? draftStyle.ending || '' : '',
   };
   const demoBrand = isDemo ? {...demoIp,bio:'把写作到发布的每一步讲清楚。',
     tagline:'河湾写作课',footerTitle:'下次继续一起做排版',
     cta:'如果你在打磨自己的公众号，欢迎关注，之后一起练习标题、图文和移动端阅读。'} : {};
-  const ip = {...defaultIp,type:profile && !oldIp.referencePhoto ? 'virtual' : 'real',...oldIp,...demoBrand,image};
+  const inferredSourceMode = oldIp.sourceMode || (profile && !oldIp.referencePhoto && !profile.image && oldIp.appearance ? 'virtual' : 'photo');
+  const ip = {
+    ...defaultIp,
+    type:inferredSourceMode === 'virtual' ? 'virtual' : 'real',
+    ...oldIp,
+    ...(profileOnly ? {
+      portraitStyle:defaultPortraitStyle,
+      sourceMode:inferredSourceMode,
+      referencePhoto:oldIp.referencePhoto || (inferredSourceMode === 'photo' ? image : ''),
+    } : {}),
+    ...demoBrand,
+    image,
+  };
   if (!isDemo && !profileOnly && !profile && draftStyle.ip && !oldIp.footerLayout && !draftStyle.ending) ip.footerLayout='none';
   const blocks = isDemo ? [ipTutorial] : target==='free' ? draft.blocks : [draft.markdown];
   const markdown = blocks.map(block=>typeof block==='string'?block:block.markdown).join('\n\n');
   const savedPlan = !isDemo && !profileOnly ? draft.illustrationPlan : null;
+  const illustrationScheme=confirmedIllustrationScheme(profile);
   const shots=(savedPlan?.shots || []).map(shot=>({...shot,
     inserted:shot.image ? markdown.includes(shot.image) : Boolean(shot.inserted && savedPlan.articleKey===articleKey(markdown)),
   }));
+  const initialPaletteIdeas = profile?.ideas || state.customIps.find(p=>p.id===ip.profileId)?.ideas || [];
+  const brandChoices = buildIpPaletteChoices({ name:ip.name, bio:ip.bio, extractedIdeas:initialPaletteIdeas });
+  const initialArticleStyle = { ...base };
+  if (profileOnly) {
+    initialArticleStyle.colors = structuredClone(profile?.colors || brandChoices[0].colors);
+  }
   studio = {
     draftId:draft.id, flow, profileOnly, returnToArticle, returnToAi, previewOpen:isDemo, target,title:isDemo?'一封活动招募信，怎么写得让人看完就能报名':draft.title,
-    markdown,blocks,articleStyle:{...base},ip,tab:'prompts',
+    markdown,blocks,articleStyle:initialArticleStyle,ip,tab:'prompts',
     ordinary:profile ? false : (savedPlan?.ordinary ?? !ip.name),demo:isDemo,curatedDemo:isDemo || Boolean(draft.ipDemo),
     profileId:profile?.kind==='我的 IP' ? profile.id : ip.profileId,
     slots:savedPlan?.slots || [...originalStudioSlots],visualStyle:savedPlan?.style || '跟随 IP 风格',
-    shots,candidates:[],dirty:Boolean(profile && shots.length && savedPlan.ipName!==ip.name),designPrompt:'',
-    profiles:state.customIps,paletteIdeas:profile?.ideas || state.customIps.find(p=>p.id===ip.profileId)?.ideas || [],
+    shots,candidates:[],avatarStyles:avatarStyles.slice(0,avatarStyleCount),avatarGrid:null,illustrationScheme,
+    dirty:Boolean(shots.length && (savedPlan.ipId!==(profile?.id || ip.profileId || '') || (savedPlan.schemeId || '')!==(illustrationScheme?.id || ''))),designPrompt:'',
+    profiles:reusableIps(),paletteIdeas:initialPaletteIdeas,
+    brandChoices,customSchemePicked:Boolean(profile?.colors),creatorStep,
+    boardStyle:illustrationScheme?.style || 'teaching',boardDirection:illustrationScheme?.direction || '',
+    boardDrafts:illustrationScheme?.board ? {[illustrationScheme.style]:illustrationScheme} : {},
+    boardAvatar:ip.image || ip.referencePhoto,boardReference:'',boardMessage:'',
+
+    ipProject:normalizeIpAssetProject(profile?.project),profileStep:[1,2,3,4].includes(profile?.profileStep) ? profile.profileStep : 1,assetDirections:{},
 
   };
   if (profile && !studio.ip.profileId) studio.ip.profileId=profile.id;
@@ -1111,13 +1175,41 @@ function attachSavedImages(shots,assets,markdown) {
     return found ? {...shot,image:found.src,inserted:markdown.includes(found.src)} : shot;
   });
 }
+function refreshLiveIpCard() {
+  if (!studio?.profileOnly || !dialog.open) return;
+  studio.brandChoices = buildIpPaletteChoices({
+    name:studio.ip.name, bio:studio.ip.bio, extractedIdeas:studio.paletteIdeas,
+  });
+  if (!studio.customSchemePicked) {
+    studio.articleStyle.colors = structuredClone(studio.brandChoices[0].colors);
+  }
+  const mount = dialog.querySelector('#ip-live-card-mount');
+  if (mount) {
+    mount.innerHTML = renderIpPanoramaHtml(
+      {
+        id:studio.profileId || 'preview',
+        name:studio.ip.name || '你的 IP 名称',
+        image:studio.ip.image || studio.ip.referencePhoto,
+        colors:studio.articleStyle.colors || studio.brandChoices[0].colors,
+        dna:studio.ip,
+      },
+      { paletteChoices:studio.brandChoices, showPalettePicker:true }
+    );
+  }
+  const placements=dialog.querySelector('[data-ip-placement-options]');
+  if (placements) placements.innerHTML=renderIpPlacementOptions(studio);
+  const genBtn = dialog.querySelector('[data-action="ip-studio-generate-asset"][data-value="avatar"]');
+  if (genBtn) genBtn.disabled = Boolean(studio.busy) || !Boolean(selectedAvatarReference(studio) || studio.ip.appearance?.trim());
+}
+
 function renderIpStudio() {
   if (studio.profileOnly) {
-    const body=dialog.querySelector('.dialog-body');
-    const scroll=body?.scrollTop || 0;
-    const advanced=Boolean(body?.querySelector('.ip-profile-more')?.open || studio.designPrompt);
-    showDialog(studio.profileId?'IP 详情':'新建 IP',ipProfileBody(studio,advanced),'ip-profile-dialog');
-    dialog.querySelector('.dialog-body').scrollTop=scroll;
+    const scroll=dialog.classList.contains('ip-profile-dialog') ? dialog.scrollTop : 0;
+    const picker=dialog.querySelector('.ip-placements-picker');
+    if (picker && scroll) studio.placementPickerOpen=picker.open;
+    studio.boardInputsChanged=boardHasPendingInputs(studio);
+    showDialog(studio.profileId ? '编辑个人 IP' : '创建个人 IP',ipProfileBody(studio),'ip-profile-dialog');
+    dialog.scrollTop=scroll;
     return;
   }
   const sameTab = dialog.querySelector('.studio-tab-content')?.dataset.tab===studio.tab;
@@ -1144,12 +1236,147 @@ function studioMessage(message) {
 function studioIsOpen(current) {
   return studio===current && dialog.open && (dialog.classList.contains('ip-studio-dialog') || dialog.classList.contains('ip-profile-dialog'));
 }
+
+function openIpIllustrationEditor(id) {
+  const profile=state.customIps.find(item=>item.id===id);
+  if (profile) return openIpStudio({profile,profileOnly:true,creatorStep:2});
+}
+
+function creatorStep(step) {
+  if (!studio?.profileOnly || studio.busy) return;
+  if (step===2 && (!studio.ip.name.trim() || !(studio.ip.image || studio.ip.referencePhoto))) {
+    studioMessage('请先填写 IP 名称，并设置一张头像。');
+    return;
+  }
+  studio.creatorStep=step;
+  renderIpStudio();
+  dialog.scrollTop=0;
+}
+
+function boardHasPendingInputs(current) {
+  const board=current.boardDrafts[current.boardStyle];
+  return Boolean(!board || current.boardAvatar!==(current.ip.image || current.ip.referencePhoto) ||
+    (board.direction || '')!==current.boardDirection.trim() ||
+    (board.sourceReference || '')!==current.boardReference);
+}
+
+async function generateIpIllustrationBoard() {
+  const current=studio;
+  if (!current?.profileOnly || current.creatorStep!==2 || current.busy) return;
+  const {ip,boardStyle:style,boardReference,articleStyle}=current;
+  const avatar=ip.image || ip.referencePhoto;
+  if (!avatar) {studioMessage('请先完成资产卡里的头像。'); return;}
+  const direction=current.boardDirection.trim();
+  current.busy=true;
+  current.boardMessage='正在生成五类示意图的画板…';
+  renderIpStudio();
+  try {
+    const refs=await Promise.all([avatar,boardReference].filter(Boolean).map(src=>
+      imageDataUrl(src,{mime:'image/jpeg',maxWidth:1200,maxBytes:2_000_000})));
+    const palette=articleStyle.colors;
+    const avatarStyle=[
+      styleMetaFor(ip.portraitStyle).scenePrompt,
+      palette?.color && '主色 '+palette.color,
+      palette?.accent && '强调色 '+palette.accent,
+      palette?.paper && '底色 '+palette.paper,
+    ].filter(Boolean).join('。');
+    const prompt=illustrationBoardPrompt({
+      style,avatarStyle,direction,
+      identity:'出镜角色：'+ip.name+'。\n'+ipIdentityPrompt({...ip,portraitStyle:'',style:''},true),
+    });
+    const {image,warning}=await requestAI('images',{kind:'illustrationBoard',prompt,references:refs,name:ip.name+' · 正文配图画板'});
+    if (current.boardAvatar!==avatar) current.boardDrafts={};
+    current.boardAvatar=avatar;
+    current.boardDrafts[style]={id:crypto.randomUUID(),style,board:image,rules:articleIllustrationRules,direction,sourceReference:boardReference};
+    current.boardMessage=warning || '画板已生成。可以调整要求再重绘，也可以连同文末样式一起确认。';
+  } catch (error) {current.boardMessage=error.message;}
+  finally {
+    current.busy=false;
+    if (studioIsOpen(current)) renderIpStudio();
+  }
+}
+
+function confirmIpIllustrationEditor() {
+  if (!studio?.profileOnly || studio.creatorStep!==2 || studio.busy || boardHasPendingInputs(studio)) return;
+  const {sourceReference,...scheme}=studio.boardDrafts[studio.boardStyle];
+  studio.illustrationScheme=scheme;
+  saveStudioProfile();
+}
+
+async function generateCreatorFooter() {
+  const current=studio;
+  if (!current?.profileOnly || current.creatorStep!==2 || current.busy || !isIpStarFooter(current.ip.footerLayout)) return;
+  const {ip,articleStyle}=current;
+  const avatar=ip.image || ip.referencePhoto;
+  if (!avatar) return;
+  const fullPoster=ip.footerLayout==='starposter';
+  current.busy=true;
+  renderIpStudio();
+  studioMessage(fullPoster?'正在生成整张关注星标海报…':'正在生成文末角色插画…');
+  let message='';
+  try {
+    if (fullPoster) {
+      const {image,warning}=await generateStarPoster(ip,articleStyle.colors,{characterStyle:styleMetaFor(ip.portraitStyle).scenePrompt});
+      ip.footerPoster=image;
+      message=warning || '整张海报已生成，确认后会随 IP 用在文章结尾。';
+      return;
+    }
+    const reference=await imageDataUrl(avatar,{mime:'image/jpeg',maxWidth:1200,maxBytes:2_000_000});
+    const {image,warning}=await requestAI('images',{kind:'footer',references:[reference],name:ip.name+' · 星标插画',prompt:[
+      '绘制适合公众号文末的横版插画。一名角色朝读者自然微笑，用手势指向一枚亮色星星。保留参考头像的脸型、发型和配件。',
+      '让角色占画面的主体，左右保留少量留白。',
+      styleMetaFor(ip.portraitStyle).scenePrompt,
+      '主色 '+articleStyle.colors.color+'，点缀色 '+articleStyle.colors.accent+'。保持大色块、留白和手机上可辨认的轮廓。',
+      '独立插画，无文字、按钮、截图、软件界面、品牌标识和二维码。',
+    ].join('\n')});
+    ip.footerImage=image;
+    ip.footerImageAlt='角色指向一枚星星';
+    message=warning || '角色插画已加入文末预览。';
+  } catch(error) {
+    message=error.message;
+  } finally {
+    current.busy=false;
+    if (studioIsOpen(current)) {renderIpStudio(); studioMessage(message);}
+  }
+}
 function dirtyStudio() {
   if (studio.busy) studio.revision=(studio.revision || 0)+1;
   studio.dirty=studio.shots.length>0;
   const status=dialog.querySelector('[data-studio-status]');
   if (studio.dirty && status) status.textContent='设定或画风已调整，重新生成可更新提示词。';
 }
+
+async function refineIllustrationShots(shots,{markdown,ip,visualStyle,ordinary,illustrationScheme:scheme}) {
+  const {name,appearance,anchors,avoid,style}=ip;
+  const data=await requestAI('format',{
+    source:markdown,mode:'illustrations',
+    context:{
+      ip:ordinary ? null : {name,appearance,anchors,avoid,style},
+      visualStyle,
+      ...(scheme && !ordinary ? {scheme:illustrationStylePrompt(scheme,style)} : {}),
+      placements:shots.map(({id,kind,heading,placement,sceneType,sceneLabel})=>({
+        id,kind,heading,placement,sceneType,sceneLabel,
+        ...(scheme && !ordinary ? {composition:[...articleIllustrationPatterns,...illustrationPatterns].find(pattern=>pattern.id===sceneType)?.guide} : {}),
+      })),
+    },
+  });
+  const concepts=new Map(data.shots.map(shot=>[shot.id,shot]));
+  const limit=(value,size)=>typeof value==='string' ? value.trim().slice(0,size) : '';
+  return shots.map(shot=>{
+    const idea=concepts.get(shot.id);
+    const scene=limit(idea?.scene,850);
+    if (!scene) return shot;
+    const purpose=limit(idea.purpose,360) || shot.purpose;
+    const palette=scheme && !ordinary ? '' : limit(idea.palette,240);
+    const prompt=shot.prompt.split('\n').map(line=>{
+      if (line.startsWith('画面任务：')) return '画面任务：'+purpose;
+      if (line.startsWith('场景和构图：')) return '场景和构图：'+scene+(palette?'\n场景主题色：'+palette:'');
+      return line;
+    }).join('\n');
+    return {...shot,scene,purpose,prompt};
+  });
+}
+
 async function regenerateStudio() {
   if (studio.busy) return;
   if (!studio.ordinary && (!studio.ip.name.trim() || !(studio.ip.image || studio.ip.appearance.trim() || studio.ip.anchors.trim()))) {
@@ -1166,27 +1393,7 @@ async function regenerateStudio() {
   let shots=baseShots;
   let feedback='配图方案已生成。';
   try {
-    const {name,appearance,anchors,avoid,style}=studio.ip;
-    const data=await requestAI('format',{
-      source:studio.markdown,mode:'illustrations',
-      context:{ip:studio.ordinary ? null : {name,appearance,anchors,avoid,style},visualStyle:studio.visualStyle,
-        placements:baseShots.map(({id,kind,heading,placement})=>({id,kind,heading,placement}))},
-    });
-    const concepts=new Map(data.shots.map(shot=>[shot.id,shot]));
-    const byLength=(value,limit)=>typeof value==='string' ? value.trim().slice(0,limit) : '';
-    shots=baseShots.map(shot=>{
-      const idea=concepts.get(shot.id);
-      const scene=byLength(idea?.scene,850);
-      if (!scene) return shot;
-      const purpose=byLength(idea.purpose,360) || shot.purpose;
-      const palette=byLength(idea.palette,240);
-      const prompt=shot.prompt.split('\n').map(line=>{
-        if (line.startsWith('画面任务：')) return '画面任务：'+purpose;
-        if (line.startsWith('场景和构图：')) return '场景和构图：'+scene+(palette?'\n场景主题色：'+palette:'');
-        return line;
-      }).join('\n');
-      return {...shot,scene,purpose,prompt};
-    });
+    shots=await refineIllustrationShots(baseShots,pending);
     if (!shots.some((shot,index)=>shot!==baseShots[index])) feedback='已提供本地配图方案。模型未返回可用的新场景。';
   } catch(error) {feedback='已提供本地配图方案。'+error.message;}
   finally {pending.busy=false;}
@@ -1206,46 +1413,292 @@ async function regenerateStudio() {
   studioMessage(feedback);
 }
 
+function clearAvatarGrid() {
+  studio.avatarGrid=null;
+  dialog.querySelector('[data-avatar-grid]')?.remove();
+  const button=dialog.querySelector('[data-action="ip-avatar-grid"]');
+  if (button) button.textContent='生成头像九宫格';
+}
+
+const approvedIpAvatar = current => Boolean(current.ip.image && current.ip.image===current.ipProject.avatarApproved);
+const confirmedIpAsset = (project,kind) => project.assets[kind]?.find(item=>item.status==='confirmed');
+
+function invalidateIpAssets(project,{includeScene=false}={}) {
+  if (includeScene) project.consistencyApproved='';
+  for (const [kind,versions] of Object.entries(project.assets)) {
+    if (kind==='scene' && !includeScene) continue;
+    for (const item of versions) item.status='outdated';
+  }
+}
+
+function setProfileAvatar(current,image) {
+  if (current.ip.image===image) return;
+  current.ip.image=image;
+  current.ipProject.avatarApproved='';
+  invalidateIpAssets(current.ipProject,{includeScene:true});
+  delete current.ip.views;
+  delete current.ip.samples;
+}
+
+function syncIpProfileActions() {
+  const {ip,ipProject,busy}=studio;
+  const ready={
+    role:ip.role.trim(),
+    article:approvedIpAvatar(studio) && ipProject.consistencyApproved && ipProject.articleTitle && ipProject.articleBrief,
+  };
+  dialog.querySelectorAll('[data-ip-requires]').forEach(button=>{
+    button.disabled=busy || !ready[button.dataset.ipRequires];
+  });
+  const apply=dialog.querySelector('[data-action="ip-apply-first-article"]');
+  if (apply) apply.disabled=busy || !approvedIpAvatar(studio) ||
+    !['header','cover','article','footer'].some(kind=>confirmedIpAsset(ipProject,kind));
+  dialog.querySelectorAll('[data-ip-asset-version]').forEach(element=>{
+    const [kind,version]=element.dataset.ipAssetVersion.split(':');
+    const item=ipProject.assets[kind]?.find(candidate=>candidate.version===Number(version));
+    if (!item) return;
+    element.querySelector('[data-ip-version-status]').textContent='第 '+item.version+' 版 · '+ipAssetStatuses[item.status];
+    const confirm=element.querySelector('[data-action="ip-asset-confirm"]');
+    if (confirm) confirm.disabled=busy || item.status==='outdated' || !approvedIpAvatar(studio) || (kind!=='scene' && !ready.article);
+  });
+  const title=dialog.querySelector('[data-ip-phone-title]');
+  if (title) title.textContent=ipProject.articleTitle || '文章标题';
+  const palette=dialog.querySelector('[data-ip-color-preview]');
+  if (palette) palette.innerHTML=ipProject.palette.map(color=>
+    '<span><i style="background-color:'+esc(color)+'"></i>'+esc(color)+'</span>').join('');
+}
+
+async function runIpProfileTask(activity,work) {
+  const current=studio;
+  if (!current?.profileOnly || current.busy) return;
+  current.busy=true;
+  renderIpStudio();
+  studioMessage(activity);
+  let message='';
+  try {
+    message=await work(current);
+  } catch (error) {
+    message=error.message;
+  } finally {
+    current.busy=false;
+    if (studioIsOpen(current)) {
+      renderIpStudio();
+      studioMessage(message);
+    }
+  }
+}
+
+function suggestIpAccount() {
+  if (!studio.ip.role.trim()) { studioMessage('请先填写一句话账号定位。'); return; }
+  return runIpProfileTask('正在整理主页简介和内容主题…',async current=>{
+    const {bio,topics}=await requestAI('ip/format',{mode:'ipAccount',source:current.ip.role,direction:current.ip.name});
+    if (!studioIsOpen(current)) return '';
+    current.ip.bio=bio;
+    current.ipProject.topics=topics;
+    invalidateIpAssets(current.ipProject);
+    return '已整理简介和内容主题，可以直接修改。';
+  });
+}
+
+function extractProfilePhotoDna() {
+  if (!studio.ip.referencePhoto) return;
+  return runIpProfileTask('正在根据参考图提取辨识点…',async current=>{
+    const image=await imageDataUrl(current.ip.referencePhoto,{mime:'image/jpeg',maxWidth:1000,maxBytes:1_500_000});
+    const {appearance,anchors}=await requestAI('ip/format',{mode:'ipPhoto',source:current.ip.type==='real'?'真人 IP':'虚拟形象 IP',image});
+    if (!studioIsOpen(current)) return '';
+    Object.assign(current.ip,{appearance,anchors});
+    clearAvatarGrid();
+    invalidateIpAssets(current.ipProject,{includeScene:true});
+    return '已提取外观和辨识点，可以按实际形象修正。';
+  });
+}
+
+function useProfileReferenceAsAvatar() {
+  if (!studio.ip.referencePhoto) return;
+  return runIpProfileTask('正在保存头像候选…',async current=>{
+    const image=await squareAvatarImage(current.ip.referencePhoto);
+    const {src}=await storeAsset(image,{kind:'avatar',name:current.ip.name});
+    if (!studioIsOpen(current)) return '';
+    setProfileAvatar(current,src);
+    clearAvatarGrid();
+    return '请检查圆形小图效果，再确认头像。';
+  });
+}
+
+function useCurrentIpArticle() {
+  const {ipProject,draftId,target}=studio;
+  const draft=active();
+  const source=draftContent(draft,target);
+  if (draft.id!==draftId || !source.trim() || source===demo) {
+    studioMessage('当前没有可带入的实际文章，请填写你的真实选题和内容。');
+    return;
+  }
+  const brief=source.replace(/!\[[^\]]*\]\([^\n]*\)/g,'').replace(/^# .*$/m,'').trim();
+  const next=normalizeIpAssetProject({articleTitle:draft.title,articleBrief:brief});
+  if (ipProject.articleTitle!==next.articleTitle || ipProject.articleBrief!==next.articleBrief) {
+    Object.assign(ipProject,{articleTitle:next.articleTitle,articleBrief:next.articleBrief});
+    invalidateIpAssets(ipProject);
+  }
+  renderIpStudio();
+  studioMessage('已带入当前文章，可删减为需要画出来的内容。');
+}
+
+function generateIpProjectAsset(kind) {
+  const asset=ipAssetKinds.find(item=>item.id===kind);
+  if (!asset || !approvedIpAvatar(studio)) { studioMessage('请先确认头像母版。'); return; }
+  const {ipProject}=studio;
+  if (kind!=='scene' && (!ipProject.consistencyApproved || !ipProject.articleTitle || !ipProject.articleBrief)) {
+    studioMessage('请先确认一致性场景，再填写首发文章和要画的内容。');
+    return;
+  }
+  return runIpProfileTask('正在生成'+asset.label+'…',async current=>{
+    const {ip,ipProject:project}=current;
+    const scene=kind==='scene' ? '' : project.consistencyApproved;
+    const references=await Promise.all([ip.image,scene].filter(Boolean).map(src=>
+      imageDataUrl(src,{mime:'image/jpeg',maxWidth:1200,maxBytes:2_000_000})));
+    const prompt=ipAssetPrompt({kind,ip,project,hasScene:Boolean(scene),direction:current.assetDirections[kind]});
+    const {image,warning}=await requestAI('ip/images',{kind,prompt,references,name:[ip.name,asset.label].filter(Boolean).join(' · ')});
+    if (!studioIsOpen(current)) return '';
+    const versions=project.assets[kind];
+    const version=1+Math.max(0,...versions.map(item=>item.version));
+    versions.unshift({src:image,version,status:'draft',createdAt:new Date().toISOString()});
+    return warning || (asset.label+'第 '+version+' 版已生成，等待确认。');
+  });
+}
+
+function confirmIpProjectAsset(value) {
+  if (!studio?.profileOnly || studio.busy) return;
+  const [kind,version]=value.split(':');
+  const {ipProject:project}=studio;
+  const versions=Object.hasOwn(project.assets,kind) ? project.assets[kind] : [];
+  const choice=versions.find(item=>item.version===Number(version));
+  if (!choice || choice.status==='outdated' || !approvedIpAvatar(studio) ||
+      (kind!=='scene' && (!project.consistencyApproved || !project.articleTitle || !project.articleBrief))) return;
+  if (kind==='scene' && project.consistencyApproved!==choice.src) {
+    invalidateIpAssets(project);
+    project.consistencyApproved=choice.src;
+  }
+  for (const item of versions) {
+    if (item===choice) item.status='confirmed';
+    else if (item.status==='confirmed') item.status='previous';
+  }
+  renderIpStudio();
+  studioMessage('已确认第 '+choice.version+' 版。');
+}
+
+async function generateProfileAvatar(cellIndex) {
+  const pending=studio;
+  if (!pending?.profileOnly || pending.busy) return;
+  const {ip,avatarGrid,avatarStyles:styles}=pending;
+  const final=cellIndex!==undefined;
+  const style=final && avatarGrid?.styles[cellIndex];
+  const subject=ip.referencePhoto || (ip.type==='real' ? ip.image : '');
+  if (final ? !style : styles.length!==avatarStyleCount) return;
+  if (!subject && (ip.type==='real' || !ip.appearance.trim())) {
+    studioMessage(ip.type==='real' ? '请先上传清晰的真人参考照。' : '请填写角色形象或上传形象参考。');
+    return;
+  }
+  pending.busy=true;
+  renderIpStudio();
+  studioMessage(final ? '正在生成独立头像…' : '正在生成头像九宫格…');
+  let message='';
+  try {
+    const identity=ipIdentityPrompt({...ip,portraitStyle:''},Boolean(subject));
+    const prompt=final ? finalAvatarPrompt(identity,style,Boolean(subject)) : avatarGridPrompt(identity,styles,Boolean(subject));
+    const [subjectImage,styleImage]=await Promise.all([
+      subject ? imageDataUrl(subject,{mime:'image/jpeg',maxWidth:1200,maxBytes:2_000_000}) : '',
+      final ? avatarGridCell(avatarGrid.image,cellIndex) : avatarStyleSheet(styles),
+    ]);
+    const {image,warning}=await requestAI('ip/images',{
+      kind:final ? 'avatar' : 'avatarGrid',prompt,references:[subjectImage,styleImage].filter(Boolean),name:ip.name,
+    });
+    if (!studioIsOpen(pending)) return;
+    if (final) {
+      setProfileAvatar(pending,image);
+      ip.portraitStyle=style.label;
+      delete ip.views;
+      delete ip.samples;
+      pending.candidates=[];
+      pending.avatarGrid={...avatarGrid,selected:cellIndex};
+    } else {
+      pending.avatarGrid={image,styles:[...styles]};
+    }
+    message=warning || (final ? '已生成单张头像，请对照参考图并确认头像。' : '九宫格已生成，点击一个编号生成单张头像。');
+  } catch (error) {
+    message=error.message;
+  } finally {
+    pending.busy=false;
+    if (studioIsOpen(pending)) {
+      renderIpStudio();
+      studioMessage(message);
+      if (final && pending.avatarGrid?.selected===cellIndex) {
+        dialog.querySelector('[data-ip-avatar-review]')?.scrollIntoView({block:'nearest'});
+      }
+    }
+  }
+}
+
 async function generateStudioImage(kind,id) {
   if (studio.busy || (kind==='article' && studio.dirty)) return;
   const pending=studio;
   const revision=studio.revision;
-  const {ip,ordinary}=studio;
+  const {ip,ordinary,illustrationScheme}=studio;
   const shot=studio.shots.find(item=>item.id===id);
+  if (kind==='article' && shot?.sceneType==='screenshot') {
+    studioMessage('这一处需要真实截图，请上传已裁剪或标注的截图。');
+    return;
+  }
   const profileAvatar=studio.profileOnly && kind==='avatar';
-  const subject=ip.referencePhoto || (profileAvatar ? ip.image : '');
+  const subject=profileAvatar ? selectedAvatarReference(studio) : ip.referencePhoto;
   const styleRef=profileAvatar && ip.styleReference;
+  const articleRefs=articleIllustrationReferences(ip,illustrationScheme,shot?.sceneType);
   const references=kind==='avatar' ? [subject,styleRef] :
     kind==='views' || kind==='sample' ? [ip.image,kind==='sample' ? ip.views : ip.referencePhoto] :
-    ordinary ? [] : [ip.image || ip.referencePhoto,ip.views];
+    ordinary ? [] : articleRefs.sources;
   if (kind==='article' && (!shot || (!ordinary && !references.some(Boolean) && !ip.appearance.trim()))) {
     studioMessage('请先设置主形象或描述角色外观。'); return;
   }
-  if (kind==='avatar' && !subject && ((profileAvatar && ip.type==='real') || !ip.appearance.trim())) {
-    studioMessage(profileAvatar && ip.type==='real' ? '请先上传清晰的真人参考照。' : '请描述角色形象或上传形象参考图。'); return;
+  if (kind==='avatar' && !subject && !ip.appearance.trim()) {
+    studioMessage('请先上传一张参考图，或写一句角色形象描述。'); return;
   }
   if ((kind==='views' || kind==='sample') && !ip.image) {
     studioMessage('请先选择主形象。'); return;
   }
-  const identity=ipIdentityPrompt(ip,Boolean(kind==='avatar' ? subject : references.some(Boolean)));
+  const identityIp=kind==='article' && illustrationScheme ? {...ip,portraitStyle:'',style:''} : ip;
+  const identity=ipIdentityPrompt(identityIp,Boolean(kind==='avatar' ? subject : references.some(Boolean)));
   const styleInstruction=styleRef
     ? (subject ? '第一张图片提供角色身份。第二张' : '唯一一张') + '图片只参考色彩、材质与画法，忽略其中的人物、动物与构图。'
     : '';
   const sampleScenes=['在与定位相关的环境中做一个有辨识度的动作','用一个动作向读者讲解与角色定位相关的内容','在不同的环境中和符合栏目主题的道具互动'];
-  const prompt=kind==='avatar'
+  const styleMeta = styleMetaFor(ip.portraitStyle);
+  const prompt=profileAvatar
+    ? [
+        styleMeta.avatarPrompt,
+        ip.name?.trim() ? '角色名称：'+ip.name.trim() : '',
+        ip.bio?.trim() ? '主做方向与身份气质：'+ip.bio.trim() : '',
+        ip.appearance?.trim() ? '角色辨识特征：'+ip.appearance.trim() : '',
+        subject
+          ? '严格锁定上传参考图中的人物五官、发型、眼镜/配饰与神态，将其转化为「'+styleMeta.label+'」画风的半身主形象。参考图只用于人物身份，重新绘制背景，忽略参考图的背景颜色、光影与场景。'
+          : '根据上述文字描述原创设计一个高辨识度、易记住的角色半身主形象。',
+        ip.avatarDirection?.trim() && '本次生成要求：'+ip.avatarDirection.trim().slice(0,240),
+        avatarBackgroundPrompt(ip,studio.articleStyle.colors),
+        '正方形构图，严禁出现任何文字、标题、字母或水印。',
+      ].filter(Boolean).join('\n')
+    : kind==='avatar'
     ? [identity,styleInstruction,'生成一个原创角色的半身主形象，正面或轻微侧身，浅色干净背景。完整展示辨识元素，无文字或水印。'].filter(Boolean).join('\n')
     : kind==='views' ? identity + '\n' + ipDesignPrompt(ip)
     : kind==='sample' ? identity + '\n生成适用于公众号的横版配图样张，单一角色，' + sampleScenes[(ip.samples?.length || 0)%sampleScenes.length] + '。无文字或水印。'
-    : shot.prompt+(ordinary?'':'\n'+identity+'可按文章内容改换姿态和场景，保留固定服装及配件。');
+    : [shot.prompt,!ordinary && identity,!ordinary && articleRefs.guidance].filter(Boolean).join('\n');
   studio.busy=true;
   renderIpStudio();
-  studioMessage('正在生成图片，提示词和已选参考图将发送到百炼…');
+  studioMessage('正在根据提示词和参考图生成图片…');
   let message='';
   try {
     const images=await Promise.all(references.filter(Boolean).map(ref=>ref.startsWith('data:') ? ref :
       imageDataUrl(ref,{mime:'image/jpeg',maxWidth:1200,maxBytes:2_000_000})));
-    const {image,warning}=await requestAI('images',{kind,prompt,references:images,draftId:pending.demo || pending.profileOnly ? '' : pending.draftId,
-      shotId:shot?.id,name:shot?.heading || ip.name});
+    const {image,warning}=await generateIllustration({
+      kind,prompt,references:images,draftId:pending.demo || pending.profileOnly ? '' : pending.draftId,
+      shotId:shot?.id,name:shot?.heading || ip.name,
+    },{whiteBackground:kind==='article' && !ordinary && illustrationScheme?.style==='sketch'});
     if (!studioIsOpen(pending) || pending.revision!==revision) return;
     if (kind==='article') {
       const prevSrc=shot.placedSrc || shot.image;
@@ -1263,9 +1716,12 @@ async function generateStudioImage(kind,id) {
       }
     } else if (kind==='views') ip.views=image;
     else if (kind==='sample') ip.samples=[...(ip.samples || []),image];
-    else if (profileAvatar) pending.candidates.push(image);
+    else if (profileAvatar) {
+      ip.image=image;
+      pending.candidates.push(image);
+    }
     else {ip.image=image; delete ip.views;}
-    message=warning || (kind==='article'?'配图已生成并直接插到文章对应位置。':profileAvatar?'方案已生成，点击卡片选为主形象。':'图片已生成，请查看角色是否一致。');
+    message=warning || (kind==='article'?'配图已生成并直接插到文章对应位置。':profileAvatar?'IP 头像已生成并同步到全景资产卡。':'图片已生成，请查看角色是否一致。');
   } catch(error) {
     message=error.message;
   } finally {
@@ -1277,46 +1733,149 @@ async function generateStudioImage(kind,id) {
   }
 }
 
+function buildStudioProfile(current,id) {
+  const previous=state.customIps.find(profile=>profile.id===id);
+  const savedExtras={
+    ...(previous?.project ? {project:previous.project,profileStep:previous.profileStep} : {}),
+    ...((current.profileOnly ? current.illustrationScheme : previous?.illustrationScheme)
+      ? {illustrationScheme:current.profileOnly ? current.illustrationScheme : previous.illustrationScheme} : {}),
+  };
+  const name=current.ip.name.trim();
+  const dna=structuredClone({...current.ip,name,profileId:id});
+  if (current.profileOnly) {
+    const styleMeta = styleMetaFor(dna.portraitStyle);
+    const finalImage = dna.image || dna.referencePhoto || previous?.image || '';
+    dna.image = finalImage;
+    dna.personalDna = derivePersonalDna(dna);
+    dna.styleDna = styleMeta.styleDna;
+    dna.style = styleMeta.scenePrompt;
+    dna.header = true;
+    dna.headerLayout ||= 'ipcard';
+    dna.footerLayout ||= 'ipcard';
+    dna.chapters = false;
+    delete dna.styleReference;
+    if (dna.referencePhoto === finalImage) delete dna.referencePhoto;
+    const chosenColors = structuredClone(current.articleStyle?.colors || current.brandChoices?.[0]?.colors || colorsFor(current.articleStyle));
+    const style = { ...studioLayout({ ...current, ip:dna }), colors:chosenColors };
+    return {
+      id, name, kind:'我的 IP', note:dna.bio || dna.role || '个人公众号专属 IP',
+      image:finalImage, colors:chosenColors, style, ideas:structuredClone(current.paletteIdeas), dna,...savedExtras,
+    };
+  }
+  const style=studioLayout({...current,ip:dna});
+  return {id,name,kind:'我的 IP',note:dna.bio || dna.role || '自定义文章 IP',
+    image:dna.image,colors:colorsFor(style),style,ideas:structuredClone(current.paletteIdeas),dna,...savedExtras};
+}
+
+function persistStudioProfile(current) {
+  const item=buildStudioProfile(current,current.profileId || crypto.randomUUID());
+  const previous=state.customIps;
+  state.customIps=[item,...previous.filter(profile=>profile.id!==item.id)];
+  persist();
+  if (!hasStorage) {
+    state.customIps=previous;
+    studioMessage('浏览器存储空间不足，当前设定尚未保存。');
+    return null;
+  }
+  current.profileId=item.id;
+  current.ip.profileId=item.id;
+  return item;
+}
+
 function saveStudioProfile() {
   if (studio.busy) return;
-  const name=studio.ip.name.trim();
-  if (!name) { studioMessage('请为 IP 填写名称。'); return; }
-  if (studio.profileOnly && (!studio.ip.role.trim() || !studio.ip.image)) {
-    studioMessage(!studio.ip.role.trim() ? '请填写 IP 定位与用途。' : '请先生成并选择主形象。');
-    return;
+  if (!studio.ip.name.trim()) { studioMessage('请先填写 IP 名称（例如：净弘AGI）。'); return; }
+  const item=persistStudioProfile(studio);
+  if (!item) return;
+  if (draftSelectedIpId(active()) === item.id) {
+    selectDraftIp(item.id, active(), { applyBrand:true });
   }
-  const id=studio.profileId || crypto.randomUUID();
-  studio.profileId=id;
-  studio.ip={...studio.ip,name,profileId:id};
-  const dna=structuredClone(studio.ip);
-  if (studio.profileOnly) {
-    delete dna.referencePhoto;
-    delete dna.styleReference;
-  }
-  const style=studioLayout({...studio,ip:dna});
-  const item={id,name,kind:'我的 IP',note:studio.ip.bio || studio.ip.role || '自定义文章 IP',
-    image:studio.ip.image,colors:colorsFor(style),style,ideas:structuredClone(studio.paletteIdeas),dna};
-  state.customIps=[item,...state.customIps.filter(profile=>profile.id!==id)];
-  persist();
-  if (!hasStorage) {studioMessage('浏览器存储空间不足，当前设定尚未保存。'); return;}
   if (view==='ips') renderIps();
   if (studio.returnToArticle) {
     openIpStudio({profile:item,flow:studio.flow});
     notify('IP 已保存并选入配图方案');
   } else if (studio.returnToAi) {
     dialog.close();
-    selectDraftIp(item.id);
+    selectDraftIp(item.id, active(), { applyBrand:true });
     aiStep = 'preview';
+    aiDrawer = 'illustrate';
     navigate('ai');
-    notify('已创建并选用「'+item.name+'」');
+    notify('已生成「'+item.name+'」资产卡并套用到当前文章');
   } else {
     dialog.close();
-    notify('已保存到「我的 IP」');
+    if (view !== 'ips') render();
+    notify('已保存「'+item.name+'」的资产卡、画板与文末样式');
   }
+}
+
+function exportIpProject(pack) {
+  if (!studio.ip.name.trim() || !approvedIpAvatar(studio)) {
+    studioMessage('请填写名称并确认头像母版，然后导出。');
+    return;
+  }
+  return runIpProfileTask('正在整理离线素材…',async current=>{
+    const profile=buildStudioProfile(current,current.profileId || crypto.randomUUID());
+    const assets=[
+      {kind:'avatar',title:'方形头像母版',src:profile.image,status:'已确认',version:1},
+      ...ipAssetKinds.flatMap(({id,label,description})=>{
+        const versions=profile.project.assets[id];
+        return versions.length ? versions.map(item=>({kind:id,title:label,description,...item,
+          status:ipAssetStatuses[item.status]})) : [{kind:id,title:label,description,status:'待制作'}];
+      }),
+      ...(profile.dna.views ? [{kind:'views',title:'角色三视图',src:profile.dna.views,status:'补充素材',version:1}] : []),
+      ...(profile.dna.samples || []).map((src,index)=>({kind:'sample',title:'角色样张',src,status:'补充素材',version:index+1})),
+    ];
+    const {id,name,dna,project,colors}=profile;
+    if (dna.headerImage && !assets.some(asset=>asset.src===dna.headerImage)) {
+      assets.push({kind:'header',title:'原有刊头',src:dna.headerImage,status:'补充素材',version:1});
+    }
+    if (dna.footerImage && !assets.some(asset=>asset.src===dna.footerImage)) {
+      assets.push({kind:'footer',title:'原有文末配图',src:dna.footerImage,status:'补充素材',version:1});
+    }
+    if (dna.footerPoster && !assets.some(asset=>asset.src===dna.footerPoster)) {
+      assets.push({kind:'footer',title:'关注星标海报',src:dna.footerPoster,status:'补充素材',version:1});
+    }
+    const metadata={id,name,platform:'微信公众号',topic:project.articleTitle,colors:project.palette.length?project.palette:colors,dna,project,
+      personalDNA:{appearance:dna.appearance,anchors:dna.anchors,variation:dna.variation,avoid:dna.avoid},
+      styleDNA:{style:dna.portraitStyle,details:dna.style,palette:project.palette},
+      generationRules:ipIdentityPrompt(dna,true)};
+    const downloadExport=pack ? downloadIpAssetPack : downloadIpAssetOverview;
+    const {filename}=await downloadExport(metadata,assets);
+    return '已下载 '+filename+'。';
+  });
+}
+
+function applyIpFirstArticle() {
+  if (!studio?.profileOnly || studio.busy || !approvedIpAvatar(studio)) return;
+  const draft=active();
+  const project=studio.ipProject;
+  if (draft.id!==studio.draftId || !draftContent(draft,studio.target).trim() || draftContent(draft,studio.target)===demo || draft.title.trim()!==project.articleTitle) {
+    studioMessage('请打开对应的真实文章，再把该文章带入首发素材。');
+    return;
+  }
+  if (!studio.ip.name.trim()) { studioMessage('请先填写 IP 名称。'); return; }
+  const cover=confirmedIpAsset(project,'cover');
+  const body=confirmedIpAsset(project,'article');
+  if (!['header','cover','article','footer'].some(kind=>confirmedIpAsset(project,kind))) return;
+  const item=persistStudioProfile(studio);
+  if (!item) return;
+  if (studio.target==='free') snapshot();
+  selectDraftIp(item.id,draft,{applyBrand:true});
+  if (cover) draft.publication={...draft.publication,cover:cover.src};
+  if (body) {
+    const shot={kind:'opening',heading:'首发正文配图',image:body.src};
+    placeShotInDraft(draft,shot,body.src,draft.ipFirstAsset?.image || '');
+    draft.ipFirstAsset={image:body.src};
+    if (draft.illustrationPlan) draft.illustrationPlan.articleKey=articleKey(draftContent(draft,studio.target));
+  }
+  persist();
+  render();
+  studioMessage(hasStorage?'已将确认的素材应用到「'+draft.title+'」。':'已应用到预览，本地草稿保存失败。');
 }
 function savedStudioPlan(current=studio) {
   if (!current.shots.length) return null;
-  return {ipId:current.ordinary ? '' : (current.ip.profileId || ''),ipName:current.ip.name,ordinary:current.ordinary,style:current.visualStyle,slots:[...current.slots],
+  return {ipId:current.ordinary ? '' : (current.ip.profileId || ''),schemeId:current.ordinary ? '' : (current.illustrationScheme?.id || ''),
+    ipName:current.ip.name,ordinary:current.ordinary,style:current.visualStyle,slots:[...current.slots],
     articleKey:articleKey(current.markdown),shots:current.shots.map(shot=>({...shot}))};
 }
 function persistStudioPlan(current) {
@@ -1355,15 +1914,30 @@ async function updateStudioImage(key,file) {
     if (key==='referencePhoto') {
       const [data,photo]=await Promise.all([readImage(file).then(extractIp),fitStudioImage(file)]);
       if (!studioIsOpen(pending) || pending.busy || pending.ip.type!==type) return;
+      const oldRef = studio.ip.referencePhoto;
       studio.paletteIdeas=data.palettes;
-      studio.articleStyle.colors=data.palettes[0].colors;
       studio.ip.referencePhoto=photo;
-      if (!studio.profileOnly && !studio.ip.image) studio.ip.image=data.image;
+      if (studio.profileOnly) {
+        if (!studio.ip.image || studio.ip.image === oldRef) studio.ip.image = photo;
+        studio.brandChoices = buildIpPaletteChoices({
+          name:studio.ip.name, bio:studio.ip.bio, extractedIdeas:studio.paletteIdeas,
+        });
+        studio.customSchemePicked = false;
+        studio.articleStyle.colors = structuredClone(studio.brandChoices[0].colors);
+      } else {
+        studio.articleStyle.colors=data.palettes[0].colors;
+        if (!studio.ip.image) studio.ip.image=data.image;
+      }
       dirtyStudio();
     } else {
       const src=await fitStudioImage(file);
       if (!studioIsOpen(pending) || pending.busy) return;
-      studio.ip[key]=src;
+      if (key==='boardReference' && pending.profileOnly) {
+        pending.boardReference=src;
+      } else if (key==='avatarReferenceUpload' && pending.profileOnly) {
+        pending.avatarReferenceUpload=src;
+        pending.avatarReferenceChoice='upload';
+      } else studio.ip[key]=src;
     }
     renderIpStudio();
   } catch (error) { studioMessage(error.message); }
@@ -1455,8 +2029,8 @@ async function refreshModelStatus() {
   } catch { /* Offline local formatting still works. */ }
 }
 
-function selectDraftIp(ipId, draft = active()) {
-  const profile = state.customIps.find(item => item.id === ipId);
+function selectDraftIp(ipId, draft = active(), {applyBrand=true} = {}) {
+  const profile = reusableIps().find(item => item.id === ipId);
   draft.selectedIpId = profile ? profile.id : '';
   if (profile) {
     const dna = profile.dna || profile.style?.ip || {};
@@ -1464,15 +2038,27 @@ function selectDraftIp(ipId, draft = active()) {
       ...structuredClone(dna),
       image:profile.image || dna.image || '',
       name:profile.name,
+      bio:profile.note || dna.bio || '',
       profileId:profile.id,
       header:dna.header ?? true,
-      chapters:dna.chapters ?? true,
+      headerLayout:dna.headerLayout || 'ipcard',
+      footerLayout:dna.footerLayout || 'ipcard',
+      chapters:dna.chapters ?? false,
     };
-    draft.quickStyle = { ...draft.quickStyle, ip:ipData };
-    draft.freeStyle = { ...draft.freeStyle, ip:structuredClone(ipData) };
+    const colors=applyBrand && profile.colors ? {colors:structuredClone(profile.colors)} : {};
+    draft.quickStyle = { ...draft.quickStyle, ...colors, ip:ipData };
+    draft.freeStyle = { ...draft.freeStyle, ...colors, ip:structuredClone(ipData) };
+    if (draft.illustrationPlan && draft.illustrationPlan.ipId !== profile.id && !draft.illustrationPlan.shots?.some(s => s.image)) {
+      delete draft.illustrationPlan;
+    }
   } else {
     delete draft.quickStyle.ip;
     delete draft.freeStyle.ip;
+    delete draft.quickStyle.colors;
+    delete draft.freeStyle.colors;
+    if (draft.illustrationPlan && !draft.illustrationPlan.shots?.some(s => s.image)) {
+      delete draft.illustrationPlan;
+    }
   }
   persist();
 }
@@ -1486,7 +2072,7 @@ function extractArticleTitle(markdown, fallback = '新文章') {
 
 function openWelcomeModal(index = 0) {
   welcomeSlide = index;
-  showDialog('欢迎使用公众号自媒体工作台', welcomeModalBody(welcomeSlide), 'welcome-dialog');
+  showDialog('欢迎使用赛博净弘自媒体工作台', welcomeModalBody(welcomeSlide), 'welcome-dialog');
 }
 
 function buildIntentInstruction(intent, custom) {
@@ -1597,39 +2183,31 @@ async function planDraftIllustrations(draft = active()) {
   if (!draft.markdown.trim()) { notify('请先生成或输入文章正文'); return []; }
   const ipId = draftSelectedIpId(draft);
   const profile = state.customIps.find(item => item.id === ipId);
+  const illustrationScheme = confirmedIllustrationScheme(profile);
   const ordinary = !profile;
-  const ip = profile ? { ...(profile.dna || {}), name:profile.name, image:profile.image, profileId:profile.id } : {};
+  const styleMeta = styleMetaFor(profile?.dna?.portraitStyle);
+  const ip = profile ? {
+    ...(profile.dna || {}),
+    name:profile.name,
+    bio:profile.note || profile.dna?.bio || '',
+    image:profile.image,
+    profileId:profile.id,
+    appearance:profile.dna?.appearance || derivePersonalDna(profile.dna),
+    style:styleMeta.scenePrompt,
+    color:profile.colors?.color,
+    accent:profile.colors?.accent,
+  } : {};
   const visualStyle = draft.illustrationPlan?.style || '跟随 IP 风格';
-  const slots = draft.illustrationPlan?.slots || [...originalStudioSlots];
-  const baseShots = generateStudioShots({ title:draft.title, markdown:draft.markdown, ip, slots, visualStyle, curatedDemo:false, ordinary });
+  const hasFooterCard = !ordinary && draft.quickStyle?.ip?.footerLayout && draft.quickStyle.ip.footerLayout !== 'none';
+  const defaultSlots = hasFooterCard ? ['opening', 'chapter'] : [...originalStudioSlots];
+  const slots = (draft.illustrationPlan?.ipId === (profile?.id || '') && draft.illustrationPlan?.slots) || defaultSlots;
+  const baseShots = generateStudioShots({ title:draft.title, markdown:draft.markdown, ip, slots, visualStyle, curatedDemo:false, ordinary, illustrationScheme });
   if (!baseShots.length) { notify('文章较短，建议先添加章节后再规划配图'); return []; }
 
   let shots = baseShots;
   if (modelStatus.textConfigured) {
     try {
-      const { name, appearance, anchors, avoid, style } = ip;
-      const data = await requestAI('format', {
-        source:draft.markdown, mode:'illustrations',
-        context:{
-          ip:ordinary ? null : { name, appearance, anchors, avoid, style },
-          visualStyle,
-          placements:baseShots.map(({ id, kind, heading, placement }) => ({ id, kind, heading, placement })),
-        },
-      });
-      const concepts = new Map((data.shots || []).map(s => [s.id, s]));
-      shots = baseShots.map(shot => {
-        const idea = concepts.get(shot.id);
-        const scene = typeof idea?.scene === 'string' ? idea.scene.trim().slice(0, 850) : '';
-        if (!scene) return shot;
-        const purpose = (typeof idea.purpose === 'string' && idea.purpose.trim().slice(0, 360)) || shot.purpose;
-        const palette = typeof idea.palette === 'string' ? idea.palette.trim().slice(0, 240) : '';
-        const prompt = shot.prompt.split('\n').map(line => {
-          if (line.startsWith('画面任务：')) return '画面任务：' + purpose;
-          if (line.startsWith('场景和构图：')) return '场景和构图：' + scene + (palette ? '\n场景主题色：' + palette : '');
-          return line;
-        }).join('\n');
-        return { ...shot, scene, purpose, prompt };
-      });
+      shots=await refineIllustrationShots(baseShots,{markdown:draft.markdown,ip,visualStyle,ordinary,illustrationScheme});
     } catch { /* Fall back cleanly to deterministic local shot plan. */ }
   }
 
@@ -1642,6 +2220,7 @@ async function planDraftIllustrations(draft = active()) {
   });
   draft.illustrationPlan = {
     ipId:profile?.id || '',
+    schemeId:illustrationScheme?.id || '',
     ipName:profile?.name || '',
     ordinary,
     style:visualStyle,
@@ -1653,10 +2232,22 @@ async function planDraftIllustrations(draft = active()) {
   return merged;
 }
 
+function draftIllustrationPlanIsCurrent(draft) {
+  const profile=state.customIps.find(item=>item.id===draftSelectedIpId(draft));
+  const plan=draft.illustrationPlan;
+  return Boolean(plan && (plan.ipId || '')===(profile?.id || '') &&
+    (plan.schemeId || '')===(confirmedIllustrationScheme(profile)?.id || ''));
+}
+
 async function generateOneDraftShot(shotId, draft = active()) {
+  if (!draftIllustrationPlanIsCurrent(draft)) await planDraftIllustrations(draft);
   const plan = draft.illustrationPlan;
   const shot = plan?.shots.find(item => item.id === shotId);
-  if (!shot) return false;
+  if (!shot || !draftIllustrationPlanIsCurrent(draft)) return false;
+  if (shot.sceneType==='screenshot') {
+    notify('这一处需要真实截图，可上传已裁剪或标注的截图。');
+    return false;
+  }
   if (!modelStatus.imageConfigured) {
     openSettings({ showDialog, button });
     notify('请先在模型设置中填写百炼 API Key，或点「换图」上传本地图片');
@@ -1666,19 +2257,20 @@ async function generateOneDraftShot(shotId, draft = active()) {
   const profile = state.customIps.find(item => item.id === ipId);
   const ordinary = !profile;
   const dna = profile?.dna || profile?.style?.ip || {};
-  const references = ordinary ? [] : [profile.image || dna.referencePhoto, dna.views].filter(Boolean);
+  const scheme=confirmedIllustrationScheme(profile);
+  const {sources,guidance}=articleIllustrationReferences({...dna,image:profile?.image || dna.image},scheme,shot.sceneType);
+  const references=ordinary ? [] : sources;
   if (!ordinary && !references.length && !(dna.appearance?.trim() || dna.anchors?.trim())) {
     openIpStudio({ profile, profileOnly:true, returnToAi:true });
     notify('请先为「' + profile.name + '」上传一张参考图或填写外观特征');
     return false;
   }
-  const prompt = shot.prompt + (ordinary ? '' : '\n' + ipIdentityPrompt(dna,Boolean(references.length)) + '可按文章内容改换姿态和场景，保留固定服装及配件。');
-  const images = await Promise.all(references.map(ref => ref.startsWith('data:')
-    ? ref
-    : imageDataUrl(ref, { mime:'image/jpeg', maxWidth:1200, maxBytes:2_000_000 })));
-  const { image } = await requestAI('images', {
+  const identity=scheme ? {...dna,portraitStyle:'',style:''} : dna;
+  const prompt=[shot.prompt,!ordinary && ipIdentityPrompt(identity,Boolean(references.length)),!ordinary && guidance].filter(Boolean).join('\n');
+  const images = await Promise.all(references.map(ref=>imageDataUrl(ref,{mime:'image/jpeg',maxWidth:1200,maxBytes:2_000_000})));
+  const { image } = await generateIllustration({
     kind:'article', prompt, references:images, draftId:draft.id, shotId:shot.id, name:shot.heading,
-  });
+  },{whiteBackground:scheme?.style==='sketch'});
   const prevSrc = shot.placedSrc || shot.image;
   placeShotInDraft(draft, shot, image, prevSrc);
   plan.ipId = profile?.id || '';
@@ -2034,16 +2626,78 @@ const actions = {
     selectDraftIp(id);
     render();
     const chosen = state.customIps.find(item => item.id === id);
-    notify(chosen ? '本文配图已选用「' + chosen.name + '」' : '已切换为普通配图');
+    notify(chosen ? '已套用「' + chosen.name + '」品牌配色、开篇名片与文末关注卡' : '已切换为普通配图与模板配色');
+  },
+  'ai-toggle-ip-fixture':kind=>{
+    const draft = active();
+    const ipId = draftSelectedIpId(draft);
+    const profile = state.customIps.find(item => item.id === ipId);
+    if (!profile) return;
+    for (const styleKey of ['quickStyle', 'freeStyle']) {
+      const style = draft[styleKey];
+      if (!style.ip) continue;
+      if (kind === 'colors') {
+        if (style.colors) delete style.colors;
+        else if (profile.colors) style.colors = structuredClone(profile.colors);
+      } else if (kind === 'header') {
+        style.ip = { ...style.ip, header:style.ip.header === false };
+      } else if (kind === 'footer') {
+        const isOff = !style.ip.footerLayout || style.ip.footerLayout === 'none';
+        style.ip = { ...style.ip, footerLayout:isOff ? (profile.dna?.footerLayout || 'ipcard') : 'none' };
+      }
+    }
+    persist();
+    render();
   },
   'ai-create-ip':()=>openIpStudio({ profileOnly:true, returnToAi:true }),
+  'ip-source-mode':mode=>{
+    if (!studio?.profileOnly || studio.busy) return;
+    studio.ip.sourceMode = mode === 'virtual' ? 'virtual' : 'photo';
+    studio.ip.type = studio.ip.sourceMode === 'virtual' ? 'virtual' : 'real';
+    renderIpStudio();
+  },
+  'ip-pick-scheme':idxStr=>{
+    if (!studio?.profileOnly || studio.busy) return;
+    const choice = studio.brandChoices?.[Number(idxStr)];
+    if (!choice) return;
+    studio.customSchemePicked = true;
+    studio.articleStyle.colors = structuredClone(choice.colors);
+    refreshLiveIpCard();
+  },
+  'ip-placement-pick':value=>{
+    if (!studio?.profileOnly || studio.busy) return;
+    const [type,id]=value.split(':');
+    const options=type==='header' ? ipHeaders : type==='footer' ? ipFooters : [];
+    if (!options.some(([key])=>key===id)) return;
+    if (type==='header') Object.assign(studio.ip,{header:true,headerLayout:id});
+    else studio.ip=ipWithFooterLayout(studio.ip,id);
+    studio.placementPickerOpen=true;
+    if (studio.creatorStep===2) renderIpStudio();
+    else refreshLiveIpCard();
+    dialog.querySelector('[data-action="ip-placement-pick"][aria-pressed="true"][data-value="'+CSS.escape(value)+'"]')?.focus({preventScroll:true});
+  },
+  'ip-export-card':async id=>{
+    const profile = state.customIps.find(item => item.id === id);
+    const cardEl = document.querySelector(`[data-ip-panorama="${CSS.escape(id)}"]`);
+    if (!profile || !cardEl) return;
+    notify('正在生成高清 IP 数字资产全景卡…');
+    try {
+      const blob = await exportIpPanoramaPng(cardEl);
+      const safeName = profile.name.replace(/[\\/:*?"<>|]/g, '-').slice(0, 40) || '我的IP';
+      download(`${safeName}-IP资产全景卡.png`, blob);
+      notify('已保存「' + profile.name + '」数字资产全景卡 PNG');
+    } catch (error) {
+      notify(error.message || '导出资产卡失败');
+    }
+  },
   'ip-use-for-article':id=>{
-    selectDraftIp(id);
+    const chosen = state.customIps.find(item => item.id === id);
+    if (!chosen) return;
+    selectDraftIp(id, active(), { applyBrand:true });
     aiStep = 'preview';
     aiDrawer = 'illustrate';
     navigate('ai');
-    const chosen = state.customIps.find(item => item.id === id);
-    if (chosen) notify('已选用「' + chosen.name + '」，可一键生成配图');
+    notify('已套用「' + chosen.name + '」全套配色与名片，可一键生成场景配图');
   },
   'ai-plan-shots':async()=>{
     if (aiBusy) return;
@@ -2084,15 +2738,20 @@ const actions = {
     let lastPlacedId = '';
     try {
       let shots = draft.illustrationPlan?.shots || [];
-      if (!shots.length) shots = await planDraftIllustrations(draft);
+      if (!shots.length || !draftIllustrationPlanIsCurrent(draft)) shots = await planDraftIllustrations(draft);
       if (!shots.length) return;
+      const drawableShots=shots.filter(shot=>shot.sceneType!=='screenshot');
+      if (!drawableShots.length) {
+        notify('这些位置需要真实截图，请在对应段落上传。');
+        return;
+      }
       if (!modelStatus.imageConfigured) {
         openSettings({ showDialog, button });
         notify('已规划 ' + shots.length + ' 处配图位置；填写百炼 API Key 后可一键生图落位');
         return;
       }
-      const pendingShots = shots.filter(s => !s.image);
-      const targets = pendingShots.length ? pendingShots : shots;
+      const pendingShots = drawableShots.filter(s => !s.image);
+      const targets = pendingShots.length ? pendingShots : drawableShots;
       let done = 0;
       for (const [idx, shot] of targets.entries()) {
         aiBusy = { kind:'all', message:`正在生成第 ${idx + 1}/${targets.length} 张配图并落入「${shot.heading}」…` };
@@ -2145,18 +2804,66 @@ const actions = {
   'ip-studio-current':()=>openIpStudio(),
   'ip-studio-new':()=>openIpStudio({profileOnly:true}),
   'ip-studio-open':value=>openIpStudio({profile:lookupCharacter(value),profileOnly:true}),
+  'ip-creator-card':()=>creatorStep(1),
+  'ip-creator-board':()=>creatorStep(2),
+  'ip-board-remove-reference':()=>{
+    if (!studio?.profileOnly || studio.busy) return;
+    studio.boardReference='';
+    renderIpStudio();
+  },
+  'ip-board-footer-generate':generateCreatorFooter,
+  'ip-illustration-open':openIpIllustrationEditor,
+  'ip-illustration-generate':generateIpIllustrationBoard,
+  'ip-illustration-confirm':confirmIpIllustrationEditor,
   'ip-studio-create-for-article':()=>openIpStudio({profileOnly:true,flow:studio.flow,returnToArticle:true}),
   'ip-studio-preview':()=>{studio.previewOpen=!studio.previewOpen; renderIpStudio();},
   'ip-demo':()=>openIpStudio({isDemo:true}),
   'ip-studio-tab':value=>{ studio.tab=value; renderIpStudio(); },
   'ip-studio-regenerate':regenerateStudio,
+  'ip-profile-step':value=>{
+    const step=Number(value);
+    if (!studio?.profileOnly || studio.busy || ![1,2,3,4].includes(step)) return;
+    studio.profileStep=step;
+    renderIpStudio();
+    dialog.scrollTop=0;
+  },
+  'ip-account-suggest':suggestIpAccount,
+  'ip-photo-dna':extractProfilePhotoDna,
+  'ip-use-reference-avatar':useProfileReferenceAsAvatar,
+  'ip-approve-avatar':()=>{
+    if (!studio?.profileOnly || studio.busy || !studio.ip.image) return;
+    studio.ipProject.avatarApproved=studio.ip.image;
+    renderIpStudio();
+    studioMessage('头像母版已确认，可以开始场景一致性检查。');
+  },
+  'ip-use-current-article':useCurrentIpArticle,
+  'ip-asset-generate':generateIpProjectAsset,
+  'ip-asset-confirm':confirmIpProjectAsset,
+  'ip-export-html':()=>exportIpProject(false),
+  'ip-export-pack':()=>exportIpProject(true),
+  'ip-apply-first-article':applyIpFirstArticle,
+  'ip-avatar-style':id=>{
+    if (!studio?.profileOnly || studio.busy) return;
+    const style=avatarStyles.find(item=>item.id===id);
+    if (!style) return;
+    const selected=studio.avatarStyles.includes(style);
+    if (!selected && studio.avatarStyles.length===avatarStyleCount) {
+      studioMessage('已选满 9 种。先取消一种，再选择新风格。');
+      return;
+    }
+    studio.avatarStyles=selected ? studio.avatarStyles.filter(item=>item!==style) : [...studio.avatarStyles,style];
+    studio.avatarGrid=null;
+    renderIpStudio();
+    dialog.querySelector('[data-action="ip-avatar-style"][data-value="'+id+'"]')?.focus();
+  },
+  'ip-avatar-grid':()=>generateProfileAvatar(),
+  'ip-avatar-final':value=>generateProfileAvatar(Number(value)),
   'ip-studio-generate-asset':kind=>generateStudioImage(kind),
   'ip-studio-pick-avatar':src=>{
     if (studio.busy || studio.ip.image===src || !studio.candidates.includes(src)) return;
     if (studio.ip.image && !studio.candidates.includes(studio.ip.image)) studio.candidates.unshift(studio.ip.image);
-    studio.ip.image=src;
-    delete studio.ip.views;
-    delete studio.ip.samples;
+    setProfileAvatar(studio,src);
+    clearAvatarGrid();
     renderIpStudio();
   },
   'ip-studio-generate-shot':id=>generateStudioImage('article',id),
@@ -2197,6 +2904,7 @@ const actions = {
   'ip-demo-open':createIpDemo,
   'ip-studio-remove-image':value=>{
     if (studio.busy) return;
+    if (studio.profileOnly && value==='referencePhoto') clearAvatarGrid();
     delete studio.ip[value];
     if (value==='image') studio.paletteIdeas=[];
     renderIpStudio();
@@ -2417,16 +3125,36 @@ document.addEventListener('input',event=>{
     counter.value = input.value + counter.value.replace(/^[\d.]+/,'');
     updateStyling();
   }
+  if (studio?.profileOnly && input.hasAttribute('data-ip-board-direction')) {
+    studio.boardDirection=input.value;
+    const save=dialog.querySelector('[data-action="ip-illustration-confirm"]');
+    if (save) save.disabled=studio.busy || boardHasPendingInputs(studio);
+  }
+  if (studio?.profileOnly && input.dataset.ipProjectField) {
+    const key=input.dataset.ipProjectField;
+    const project=studio.ipProject;
+    if (['topics','palette','sceneBrief','articleTitle','articleBrief'].includes(key)) {
+      const raw=key==='topics' ? input.value.split(/\r?\n/) : key==='palette' ? input.value.split(/[\s,，]+/) : input.value;
+      const value=normalizeIpAssetProject({[key]:raw})[key];
+      if (JSON.stringify(project[key])!==JSON.stringify(value)) {
+        project[key]=value;
+        invalidateIpAssets(project,{includeScene:key==='palette' || key==='sceneBrief'});
+      }
+      syncIpProfileActions();
+    }
+  }
+  if (studio?.profileOnly && input.dataset.ipAssetDirection) {
+    studio.assetDirections[input.dataset.ipAssetDirection]=input.value;
+  }
   if (input.dataset.studioField && studio) {
     const key=input.dataset.studioField;
     if (key==='footerLayout' && studio.ip.footerLayout!==input.value) {
-      const {footerTitle,cta,footerLayout}=studio.ip;
-      studio.ip.footerCopy={...studio.ip.footerCopy,[footerLayout]:{footerTitle,cta}};
-      Object.assign(studio.ip,{footerTitle:'',cta:'',...studio.ip.footerCopy[input.value],footerLayout:input.value});
+      studio.ip=ipWithFooterLayout(studio.ip,input.value);
       dirtyStudio();
       renderIpStudio();
       return;
     }
+    const previous=studio.ip[key];
     studio.ip[key]=input.type==='checkbox'?input.checked:input.value;
     if (key==='type') {
       delete studio.ip.referencePhoto;
@@ -2434,15 +3162,35 @@ document.addEventListener('input',event=>{
       delete studio.ip.views;
       delete studio.ip.samples;
       studio.candidates=[];
+      studio.avatarGrid=null;
       studio.paletteIdeas=[];
+      if (studio.profileOnly) {
+        studio.ipProject.avatarApproved='';
+        invalidateIpAssets(studio.ipProject,{includeScene:true});
+      }
       renderIpStudio();
       return;
+    }
+    if (studio.profileOnly && previous!==studio.ip[key]) {
+      if (['appearance','anchors','style','avoid','variation','portraitStyle'].includes(key)) {
+        invalidateIpAssets(studio.ipProject,{includeScene:true});
+      } else if (['name','role','bio'].includes(key)) {
+        invalidateIpAssets(studio.ipProject);
+      }
+      syncIpProfileActions();
     }
     if (key === 'portraitStyle') {
       dialog.querySelectorAll('.ip-style-card').forEach(card => {
         card.classList.toggle('on', card.querySelector('input')?.value === input.value);
       });
     }
+    if (studio.profileOnly) {
+      refreshLiveIpCard();
+      return;
+    }
+    if (studio.profileOnly && ['role','appearance','anchors','style','avoid','variation'].includes(key) && studio.avatarGrid) clearAvatarGrid();
+    const gridButton=dialog.querySelector('[data-action="ip-avatar-grid"]');
+    if (gridButton) gridButton.disabled=studio.busy || studio.avatarStyles.length!==avatarStyleCount || !(studio.ip.referencePhoto || (studio.ip.type==='real' ? studio.ip.image : studio.ip.appearance.trim()));
     if (['name','role','bio','appearance','anchors','style','avoid','variation','portraitStyle'].includes(key)) {
       dirtyStudio();
       if (studio.designPrompt) {
@@ -2475,19 +3223,51 @@ document.addEventListener('input',event=>{
 });
 document.addEventListener('change',event=>{
   const input = event.target;
+  if (input.dataset.studioShotUpload && input.files[0]) {
+    const current=studio;
+    const shot=current?.shots.find(item=>item.id===input.dataset.studioShotUpload && item.sceneType==='screenshot');
+    const file=input.files[0];
+    if (shot && !current.busy) {
+      (async()=>{
+        try {
+          if (file.size>10_000_000) throw new Error('截图文件请控制在 10 MB 以内。');
+          const image=await readImage(file);
+          const {src}=await storeAsset(image,{draftId:current.draftId,kind:'article',name:shot.heading,shotId:shot.id});
+          if (!studioIsOpen(current) || current.busy || current.dirty) return;
+          shot.image=src;
+          insertStudioShot(shot.id);
+        } catch(error) {
+          if (studioIsOpen(current)) studioMessage(error.message);
+        }
+      })();
+    }
+  }
+  if (input.hasAttribute('data-avatar-reference-choice') && studio?.profileOnly && !studio.busy) {
+    studio.avatarReferenceChoice=input.value;
+    renderIpStudio();
+    dialog.querySelector('[data-avatar-reference-choice]')?.focus({preventScroll:true});
+  }
+  if (input.hasAttribute('data-ip-illustration-style') && studio?.profileOnly && !studio.busy && Object.hasOwn(illustrationStyles,input.value)) {
+    studio.boardStyle=input.value;
+    studio.boardDirection=studio.boardDrafts[input.value]?.direction || '';
+    studio.boardMessage='';
+    renderIpStudio();
+    dialog.querySelector('[data-ip-illustration-style]:checked')?.focus({preventScroll:true});
+  }
   if (input.hasAttribute('data-sync')) sync = input.checked;
   if (input.hasAttribute('data-column-apply')) applyColumn(input.value);
   if (input.hasAttribute('data-studio-picture-mode') && studio) {
     studio.ordinary=input.value==='ordinary';
-    if (!studio.ordinary && !studio.ip.profileId && state.customIps.length===1) {
-      openIpStudio({profile:state.customIps[0],flow:studio.flow}).catch(error=>studioMessage(error.message));
+    const profiles=reusableIps();
+    if (!studio.ordinary && !studio.ip.profileId && profiles.length===1) {
+      openIpStudio({profile:profiles[0],flow:studio.flow}).catch(error=>studioMessage(error.message));
       return;
     }
     dirtyStudio();
     renderIpStudio();
   }
   if (input.hasAttribute('data-studio-profile') && studio) {
-    const profile=state.customIps.find(item=>item.id===input.value);
+    const profile=reusableIps().find(item=>item.id===input.value);
     if (profile && profile.id!==studio.ip.profileId) openIpStudio({profile,flow:studio.flow}).catch(error=>studioMessage(error.message));
     else {
       studio.ordinary=input.value==='ordinary';

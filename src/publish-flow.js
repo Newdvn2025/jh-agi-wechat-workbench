@@ -95,9 +95,21 @@ export function openPublishDialog({showDialog,button,source,article,draft,onSave
   }
   async function generateCover() {
     if (!prompt.value.trim()) await generateCopy();
-    status.textContent='正在生成封面。完成后会保存到本地配图库…';
-    const {image,asset,warning}=await requestAI('images',{kind:'cover',draftId:draft.id,name:title.value,
-      prompt:'微信公众号文章宽幅封面，约 2.25:1。主体放在居中安全区，避免文字、商标和水印。'+prompt.value});
+    const activeIp = draft.quickStyle?.ip;
+    const ipColors = draft.quickStyle?.colors;
+    const refSrc = activeIp?.image || activeIp?.referencePhoto || '';
+    let references = [];
+    if (refSrc) {
+      try {
+        references = [refSrc.startsWith('data:') ? refSrc : await imageDataUrl(refSrc, { mime:'image/jpeg', maxWidth:1200, maxBytes:2_000_000 })];
+      } catch { references = []; }
+    }
+    const ipCoverRule = activeIp?.name
+      ? `采用个人 IP「${activeIp.name}」品牌封面构图：${ipColors?.color ? '以品牌主色 ' + ipColors.color + ' 与强调色 ' + (ipColors.accent || '') + ' 构建简洁高级的背景色块，' : ''}参考图同一角色（画风：${activeIp.portraitStyle || '圆润 3D'}）位于画面右侧 1/3 处做出自信思考或指点重点的半身特写，左侧与居中安全区呈现核心主题意象，严禁绘制任何文字、水印或标志。`
+      : '微信公众号文章宽幅封面，约 2.25:1。主体放在居中安全区，避免文字、商标和水印。';
+    status.textContent=activeIp?.name ? `正在用「${activeIp.name}」生成品牌公众号封面…` : '正在生成封面。完成后会保存到本地配图库…';
+    const {image,asset,warning}=await requestAI('images',{kind:'cover',draftId:draft.id,name:title.value,references,
+      prompt:ipCoverRule+prompt.value});
     acceptCover(image,asset);
     status.textContent=warning || '封面已保存。可预览、替换或推送草稿。';
   }

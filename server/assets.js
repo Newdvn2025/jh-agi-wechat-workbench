@@ -5,7 +5,7 @@ import { json, readRequest } from './format.js';
 
 const uuid=/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 const dataImage=/^data:(image\/(?:png|jpeg|webp));base64,([a-z0-9+/]+={0,2})$/i;
-const kinds=new Set(['article','cover','avatar','views','sample','footer','upload']);
+const kinds=new Set(['article','cover','avatar','views','sample','footer','upload','scene','header','poster','illustrationBoard']);
 
 export function assetStore(directory) {
   async function save(image, info={}) {

@@ -1,4 +1,5 @@
 import { marked } from 'marked';
+import { articleIllustrationRules, chooseIllustrationPattern, illustrationRules, illustrationStylePrompt } from './ip-illustration-scheme.js';
 
 const illustrationStyle = '白底黑线的手绘编辑插图，线条简洁，构图轻巧，人物使用少量辨识色，道具大多留白。';
 const illustrationAvoid = '保持角色身份与比例。服装和手持道具可随主题变化，保留指定的识别锚点。画面不放文章大标题、长文案、品牌标志或水印。';
@@ -218,11 +219,31 @@ function requestedSlots(slots) {
   };
 }
 
+const presenterHeading = /对比|比较|区别|数据|指标|效率|总结|结论|清单|框架|区别|前后|结果|公式|模型|收益|\d+%/;
+
+function classifySectionScene(section) {
+  const combined = `${section.heading} ${section.paragraphs.join(' ')}`;
+  const isPresenter = section.weight >= 2 || presenterHeading.test(section.heading) || /\d+\s*(?:%|倍|分钟|小时|元|步)/.test(combined);
+  return isPresenter ? 'presenter' : 'theater';
+}
+
 function chapterDraft(section) {
+  const sceneType = classifySectionScene(section);
   const pattern = chapterPatterns.find(item => item.re.test(section.heading));
+  if (sceneType === 'presenter') {
+    return {
+      sceneType: 'presenter',
+      sceneLabel: '干货指点图',
+      purpose: pattern?.purpose || '把本节的核心对比或关键结论做成一眼看懂的看板，由角色在侧边讲解指点。',
+      scene: '【构图模式：干货指点讲解图】画面左中区（约占 65%）展示一张简洁清晰的可视化对比卡片或条形数据板，用品牌主色与强调色区分重点；主角站在画面右下侧（约占 30%），自信微笑并伸手指向信息板的核心差异处，人物不遮挡关键信息。' +
+        excerptFor(section.paragraphs[0]),
+    };
+  }
   return {
-    purpose: pattern?.purpose || '让该节最重要的做法在画面里有一个具体动作。',
-    scene: (pattern?.scene || '主角用该节涉及的一两件实物重现关键动作，手或翅膀正在操作，前景只保留与结果直接有关的物件。') +
+    sceneType: 'theater',
+    sceneLabel: '实操小剧场',
+    purpose: pattern?.purpose || '让角色亲自动手演绎本节最关键的实操动作或情境。',
+    scene: '【构图模式：角色实操小剧场】' + (pattern?.scene || '主角作为画面核心，亲自操作与本节主题直接相关的一两件关键道具（如电脑实测、模块拼装或成果卡片展示），动作鲜明自然，背景干净留白。') +
       excerptFor(section.paragraphs[0]),
   };
 }
@@ -232,28 +253,31 @@ function excerptFor(paragraph) {
   return excerpt ? ' 取材重点是「' + excerpt + '」。' : '';
 }
 
-function makePrompt({ ip, style, heading, purpose, scene, labels }) {
-  const role = listText(ip.role) || listText(ip.description);
+function makePrompt({ ip, style, heading, purpose, scene, sceneType = 'theater', labels, scheme, pattern }) {
+  const role = listText(ip.role) || listText(ip.bio) || listText(ip.description);
   const character = listText(ip.name);
   const appearance = listText(ip.appearance);
   const anchors = listText(ip.anchors);
   const palette = [ip.color, ip.accent].filter(color => /^#[0-9a-f]{6}$/i.test(color));
   return [
-    '16:9 横版公众号正文配图。只呈现「' + heading + '」需要解释的一个动作。',
+    '16:9 横版微信公众号正文插图（' + (pattern?.label || (sceneType === 'presenter' ? '干货看板 + 角色指点讲解' : '角色动作实操小剧场')) + '）。围绕「' + heading + '」表达一个核心意思。',
     '画面任务：' + purpose,
     '场景和构图：' + scene,
-    character ? '角色：' + character + (role ? '。' + role : '') : '可用实物或符合场景的匿名人物说明动作，无固定角色。',
-    appearance && '外形：' + appearance,
-    anchors && '一致性锚点：' + anchors,
-    palette.length && '角色配色参考：' + palette.join('、') + '。保留外形所描述的角色本色。',
-    ip.world && '环境取材：' + listText(ip.world) + '。按本镜头需要选用一处。',
-    '视觉：' + (listText(style) || listText(ip.style) || illustrationStyle) + ' 保留足够白边，动作和少量道具构成画面中心。',
-    labels?.length ? '只在必要时添加这组短标注：' + labels.join('、') + '。' : '优先用动作说明，不在图中排版文章标题。',
-    '限制：' + illustrationAvoid + (ip.avoid ? ' ' + listText(ip.avoid) : ''),
+    character ? (scheme?.rules===articleIllustrationRules?'如需角色讲解，用':'出镜角色：') + character + (role ? '（' + role + '）' : '') : '可用简洁道具或匿名人物说明，无固定角色。',
+    appearance && '角色外貌 DNA（严格锁死不变）：' + appearance,
+    anchors && '固定辨识锚点：' + anchors,
+    palette.length && !['sketch','teaching'].includes(scheme?.style) && '品牌标准配色：主色 ' + palette[0] + (palette[1] ? '，强调点缀色 ' + palette[1] : '') + '，背景保持干净留白。',
+    '画风 DNA：' + (scheme ? illustrationStylePrompt(scheme,[listText(ip.portraitStyle),listText(ip.style)].filter(Boolean).join('，')) : listText(style) || listText(ip.style) || illustrationStyle),
+    pattern && '构图原则：' + pattern.guide,
+    scheme && (scheme.rules===articleIllustrationRules
+      ? '只输出一张独立横图。元素逐一点名并写清位置关系。中文标签最多十字，节点用动词加对象，标题可用一行「对象：一句话结论」。不绘制完整软件界面、虚构数据或水印。'
+      : illustrationRules),
+    labels?.length ? '仅在图示看板上保留极简短词：' + labels.join('、') + '。' : '用动作与图形传递信息，不排版长句子或水印。',
+    '一致性限制：' + illustrationAvoid + (ip.avoid ? ' ' + listText(ip.avoid) : ''),
   ].filter(Boolean).join('\n');
 }
 
-export function planIllustrations({ title, markdown, ip = {}, slots, style, shots = [] } = {}) {
+export function planIllustrations({ title, markdown, ip = {}, slots, style, shots = [], scheme } = {}) {
   if (!String(markdown ?? '').trim()) return [];
   const article = articleSections(String(markdown));
   const subject = plain(title) || article.title || '文章正文';
@@ -266,29 +290,36 @@ export function planIllustrations({ title, markdown, ip = {}, slots, style, shot
   selected.push(...pickChapters(remaining, enabled.chapter - selected.length));
   selected.sort((a, b) => a.index - b.index);
 
-  const make = (kind, heading, id, placement, fallback) => {
+  const make = (kind, heading, id, placement, fallback, excerpt) => {
     const shot = curated.find(item => item.kind === kind && (kind !== 'chapter' || plain(item.heading) === heading));
-    const purpose = shot?.purpose || fallback.purpose;
-    const scene = shot?.scene || fallback.scene;
+    const pattern = scheme && chooseIllustrationPattern(heading,excerpt,scheme);
+    const purpose = pattern ? '用'+pattern.label+'说明「'+heading+'」的关键意思。' : shot?.purpose || fallback.purpose;
+    const scene = pattern ? pattern.guide + excerptFor(excerpt) : shot?.scene || fallback.scene;
+    const sceneType = pattern?.id || shot?.sceneType || fallback.sceneType || 'theater';
+    const sceneLabel = pattern?.label || shot?.sceneLabel || fallback.sceneLabel || (sceneType === 'presenter' ? '干货指点图' : '实操小剧场');
     const labels = Array.isArray(shot?.labels) ? shot.labels.filter(Boolean).slice(0, 3) : [];
     return {
-      id, kind, heading, placement: shot?.placement || placement, purpose, scene,
-      prompt: makePrompt({ ip, style, heading, purpose, scene, labels }),
+      id, kind, heading, placement: shot?.placement || placement, purpose, scene, sceneType, sceneLabel,
+      prompt: makePrompt({ ip, style, heading, purpose, scene, sceneType, labels, scheme, pattern }),
     };
   };
 
   const result = [];
   if (enabled.opening) result.push(make('opening', subject, 'opening', '导语后，首节标题前', {
-    purpose: '让读者先看见文章要解决的情境，并留下继续读下去的问题。',
-    scene: '主角移开挡住关键物件的一张便签，露出下面与文章主题有关的场景。把动作放在前景，背景只留一两条简洁轮廓。' + excerptFor(article.opening),
-  }));
+    sceneType: 'theater',
+    sceneLabel: '开篇小剧场',
+    purpose: '用角色开场动作引出文章核心议题，抓住第一屏注意力。',
+    scene: '【构图模式：角色开篇小剧场】主角面向读者展示或点亮与文章主题最核心的那件道具/问题卡，动作自信鲜明，背景极简留白并点缀品牌主色与强调色。' + excerptFor(article.opening),
+  },article.opening));
   for (const section of selected) {
     result.push(make('chapter', section.heading, 'chapter-' + (section.index + 1),
-      '「' + section.heading + '」节的关键段落后', chapterDraft(section)));
+      '「' + section.heading + '」节的关键段落后', chapterDraft(section),section.paragraphs.join(' ')));
   }
   if (enabled.ending) result.push(make('ending', '结语 · ' + subject, 'ending', '结语之后', {
-    purpose: '为正文收束，并给读者一个便于记住的完成状态。',
-    scene: '主角收好文章里最重要的那件物品，把完成的结果留在桌面中央。前景只留下这一件成果，手或翅膀正在交接或收拢，不再重画所有步骤。' + excerptFor(article.takeaway),
-  }));
+    sceneType: 'theater',
+    sceneLabel: '收尾小剧场',
+    purpose: '为正文收束，给读者一个便于记住的成果画面。',
+    scene: '主角把文章里最重要的成果卡片整理好呈现在桌面中央，面带微笑收束全文。' + excerptFor(article.takeaway),
+  },article.takeaway));
   return result;
 }
