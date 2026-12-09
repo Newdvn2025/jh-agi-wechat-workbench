@@ -54,6 +54,7 @@ export async function openModelSettings({ showDialog, button }) {
       <button type="button" data-model-clear class="btn quiet" hidden>清空本机配置</button>
       ${button('close', '关闭', { classes: 'btn' })}
       <button type="button" data-model-test class="btn" disabled>测试文本连接</button>
+      <button type="button" data-model-test-image class="btn" disabled>测试图像连接</button>
       <button type="submit" class="btn primary" disabled>保存配置</button>
     </div>
   </form>`, 'model-settings-dialog');
@@ -66,6 +67,7 @@ export async function openModelSettings({ showDialog, button }) {
   const feedback = form.querySelector('[data-model-feedback]');
   const save = form.querySelector('[type=submit]');
   const test = form.querySelector('[data-model-test]');
+  const testImage = form.querySelector('[data-model-test-image]');
   const clear = form.querySelector('[data-model-clear]');
 
   let current = null;
@@ -83,6 +85,8 @@ export async function openModelSettings({ showDialog, button }) {
     });
     save.disabled = disabled || !textBaseUrl.value.trim() || !textModel.value.trim();
     test.disabled = disabled || !textBaseUrl.value.trim() || !textModel.value.trim();
+    const imgBaseOk = imageUseTextAuth.checked ? textBaseUrl.value.trim() : imageBaseUrl.value.trim();
+    testImage.disabled = disabled || !imgBaseOk || !imageModel.value.trim();
     clear.hidden = !current?.saved;
     clear.disabled = disabled;
     syncVisibility();
@@ -152,11 +156,14 @@ export async function openModelSettings({ showDialog, button }) {
     controls();
     feedback.textContent = action === 'reset' ? '正在清空本机配置…'
       : action === 'test' ? '正在测试文本 API 连通性…'
+      : action === 'test-image' ? '正在测试图像 API 连通性（约需 5–15 秒）…'
       : '正在保存本机配置…';
     try {
       const data = await requestAI('model-settings', action === 'reset' ? { action: 'reset' } : buildPayload(action));
       if (action === 'test') {
         feedback.textContent = '✅ 文本 API 连接测试通过！';
+      } else if (action === 'test-image') {
+        feedback.textContent = '✅ 图像 API 连接测试通过！';
       } else {
         display(data);
         feedback.textContent = action === 'reset' ? '已清空本机保存的模型配置。' : '✅ 配置已保存到本机，立即生效。';
@@ -198,6 +205,7 @@ export async function openModelSettings({ showDialog, button }) {
 
   form.onsubmit = event => { event.preventDefault(); run('save'); };
   test.onclick = () => run('test');
+  testImage.onclick = () => run('test-image');
   clear.onclick = () => run('reset');
 
   try {

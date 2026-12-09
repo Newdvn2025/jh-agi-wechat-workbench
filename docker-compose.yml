@@ -1,0 +1,13 @@
+services:
+  paperroom:
+    build: .
+    container_name: jh-agi-wechat-workbench
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3000"
+      PAPERROOM_DATA_DIR: "/app/.paperroom-data"
+    volumes:
+      - ./.paperroom-data:/app/.paperroom-data

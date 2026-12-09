@@ -217,6 +217,33 @@ export function modelSettings(env, { path = settingsPath, fetcher = fetch } = {}
     if (!result?.choices?.[0]?.message?.content?.trim()) bail('文本 API 已响应，但未返回标准 OpenAI choices 内容。', 502);
   }
 
+  async function testImage(config) {
+    const { base, key, model } = config.image;
+    const url = destination(base, '/images/generations');
+    if (!url || !model) bail('请先填写图像 Base URL（或勾选复用文本 API）和图像模型名称。');
+    if (!key && !isLocalOrLanHost(url.hostname)) bail('请先填写图像 API Key（仅本机/局域网模型允许留空）。');
+    let response;
+    try {
+      response = await fetcher(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...(key ? { authorization: 'Bearer ' + key } : {}) },
+        body: JSON.stringify({ model, prompt: 'A minimalist warm cream paper notebook icon, clean flat vector', size: '1024x1024', n: 1 }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(60000),
+      });
+    } catch {
+      bail('连接图像 API 失败或超时，请检查图像 Base URL 与网络连通性。', 502);
+    }
+    if (!response.ok) await response.body?.cancel();
+    if (response.status === 401) bail('图像 API 返回 401：API Key 无效或已过期。', 422);
+    if (response.status === 403 || response.status === 404) bail(`图像 API 返回 ${response.status}：请检查图像 Base URL 及模型名「${model}」是否可用。`, 422);
+    if (response.status === 429) bail('图像 API 返回 429：请求过于频繁或账户余额不足。', 429);
+    if (!response.ok) bail(`图像 API 返回 HTTP ${response.status}，请检查接口配置。`, 502);
+    const result = await response.json().catch(() => null);
+    const first = result?.data?.[0];
+    if (!first?.b64_json && !first?.url) bail('图像 API 已响应，但未返回标准 OpenAI data[0].b64_json 或 url。', 502);
+  }
+
   return {
     async current() { return resolve(await load()); },
     async endpoint(req, res) {
@@ -229,10 +256,14 @@ export function modelSettings(env, { path = settingsPath, fetcher = fetch } = {}
           await rm(path, { force: true });
           return json(res, 200, describe(null));
         }
-        if (input?.action !== 'test' && input?.action !== 'save') bail('模型设置操作无效。');
+        if (!['test', 'test-image', 'save'].includes(input?.action)) bail('模型设置操作无效。');
         const config = buildConfig(input, saved);
         if (input.action === 'test') {
           await testText(resolve(config));
+          return json(res, 200, { ok: true });
+        }
+        if (input.action === 'test-image') {
+          await testImage(resolve(config));
           return json(res, 200, { ok: true });
         }
         await save(config);

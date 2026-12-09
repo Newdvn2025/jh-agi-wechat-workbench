@@ -70,14 +70,14 @@ export function shell(view, title, openMobile, { aiStep = 'write' } = {}) {
   const immersive = isAi && (aiStep === 'preview' || aiStep === 'generating');
   const pageTitle = editing ? title : (selected.desktopLabel || selected.label);
   return `<aside class="rail ${immersive ? 'mobile-hidden' : ''}">
-    <a class="brand" href="./create" data-nav="ai" aria-label="赛博净弘自媒体工作台"><span class="brand-icon"><img src="/brand/jinghong-avatar.png" width="30" height="30" alt=""></span><span class="brand-name"><strong>赛博净弘自媒体<br>工作台</strong></span></a>
+    <a class="brand" href="./create" data-nav="ai" aria-label="净弘AGI公众号工作台"><span class="brand-icon"><img src="/brand/jinghong-avatar.png" width="30" height="30" alt=""></span><span class="brand-name"><strong>净弘AGI<br>公众号工作台</strong></span></a>
     <nav aria-label="主导航">${views.filter(item=>!item.nested).map(item => `<a href="./${item.url}" data-nav="${item.id}" class="${item.desktopNav ? 'desktop-nav-item' : ''}" aria-label="${item.desktopLabel || item.label}" ${item.id === (selected.parent || view) ? 'aria-current="page"' : ''}>${icon(item.icon,20)}<span class="nav-mobile-label">${item.label}</span><span class="nav-desktop-label">${item.desktopLabel || item.label}</span></a>`).join('')}</nav>
     <div class="profile" title="草稿保存在此浏览器"><span aria-hidden="true"></span><strong>本地工作区</strong></div>
   </aside>
   <main class="main ${editing?'is-editor':''} ${isAi?'is-ai':''} ${immersive?'is-immersive':''}">
     <header class="topbar ${immersive ? 'mobile-hidden' : ''}">
       <div class="crumb">
-        <span class="mobile-brand-mark"><img src="/brand/jinghong-avatar.png" width="28" height="28" alt=""><strong>赛博净弘自媒体工作台</strong></span>
+        <span class="mobile-brand-mark"><img src="/brand/jinghong-avatar.png" width="28" height="28" alt=""><strong>净弘AGI公众号工作台</strong></span>
         <span class="desktop-crumb">${icon(selected.icon,17)}<strong>${editing ? selected.desktopLabel : (selected.desktopLabel || selected.label)}</strong>${isAi ? `<span class="topbar-draft-title" title="${esc(title)}">· ${esc(title)}</span>` : ''}</span>
       </div>
       <div class="top-actions">

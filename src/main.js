@@ -2048,7 +2048,7 @@ function extractArticleTitle(markdown, fallback = '新文章') {
 
 function openWelcomeModal(index = 0) {
   welcomeSlide = index;
-  showDialog('欢迎使用赛博净弘自媒体工作台', welcomeModalBody(welcomeSlide), 'welcome-dialog');
+  showDialog('欢迎使用净弘AGI公众号工作台', welcomeModalBody(welcomeSlide), 'welcome-dialog');
 }
 
 function buildIntentInstruction(intent, custom) {
