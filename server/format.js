@@ -15,127 +15,138 @@ const tasks = {
   ipPhoto: '根据参考图片描述可见的角色辨识特征。真人描述发型、脸型、眉眼、眼镜或其他显著配饰，虚拟角色描述轮廓、比例、表面和显著配饰。只写清楚可见的部分，避免推断身份、年龄、性格或背景。只输出 JSON：{"appearance":"150字内的可见外形","anchors":"120字内的复用辨识点"}。',
   illustrations: '你是微信公众号个人 IP 视觉导演。阅读文章与每个位置的 sceneType：当 sceneType 为 "theater"（实操小剧场）时，让角色作为主角亲自动手演示该段落的核心动作或工具操作，背景干净留白；当 sceneType 为 "presenter"（干货指点图）时，画面左中区（占65%）放置简洁的对比卡片/图表看板，角色站在右下侧（占30%）伸手指向关键重点讲解。不改变角色已锁定的脸、发型、眼镜与辨识特征，可根据段落情境微调动作与道具，并呼应品牌主色与强调色。避免长文字。返回 JSON 对象 {"shots":[{"id":"原位置ID","sceneType":"theater|presenter","purpose":"图要帮读者一眼看懂什么","scene":"具体构图、角色动作与道具看板描述","palette":"品牌主色与强调色在图中的点缀位置"}]}，每个位置 ID 只出现一次。',
 };
-export const json = (res,status,body)=>{
-  res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store'});
+
+export const json = (res, status, body) => {
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
   res.end(JSON.stringify(body));
 };
 
-export function destination(base,path) {
+export function isLocalOrLanHost(hostname) {
+  return ['localhost', '127.0.0.1', '[::1]', '::1'].includes(hostname) ||
+    /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname) ||
+    /^192\.168\.\d{1,3}\.\d{1,3}$/.test(hostname) ||
+    /^172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}$/.test(hostname);
+}
+
+export function destination(base, path) {
   try {
-    const url = new URL(base);
+    const url = new URL(String(base || '').trim());
     if (url.username || url.password || url.search || url.hash) return null;
-    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].includes(url.hostname))) return null;
-    url.pathname = url.pathname.replace(/\/$/,'').replace(/\/(?:chat\/completions|images\/generations)$/,'') + path;
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLocalOrLanHost(url.hostname))) return null;
+    url.pathname = url.pathname.replace(/\/+$/, '').replace(/\/(?:chat\/completions|images\/generations|images\/edits)$/, '') + path;
     return url;
   } catch { return null; }
 }
-export async function readRequest(req,limit) {
-  const {origin,host} = req.headers;
-  if ((origin && origin !== 'http://'+host && origin !== 'https://'+host) || !req.headers['content-type']?.startsWith('application/json')) {
-    throw Object.assign(new Error('请从赛博净弘自媒体工作台发起操作。'),{status:403});
+
+export async function readRequest(req, limit) {
+  const { origin, host } = req.headers;
+  if ((origin && origin !== 'http://' + host && origin !== 'https://' + host) || !req.headers['content-type']?.startsWith('application/json')) {
+    throw Object.assign(new Error('请从工作台页面发起操作。'), { status: 403 });
   }
-  let raw='';
+  let raw = '';
   req.setEncoding('utf8');
   for await (const chunk of req) {
     raw += chunk;
-    if (raw.length > limit) throw Object.assign(new Error('输入内容过大。'),{status:413});
+    if (raw.length > limit) throw Object.assign(new Error('输入内容过大。'), { status: 413 });
   }
   try { return JSON.parse(raw); } catch {
-    throw Object.assign(new Error('无法读取请求。'),{status:400});
+    throw Object.assign(new Error('无法读取请求。'), { status: 400 });
   }
 }
 
 function parseObject(content) {
-  return JSON.parse(content.replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,''));
-}
-function unwrapMarkdown(content) {
-  if (!/^```(?:markdown|md)\b/i.test(content)) return content;
-  return content.replace(/^```(?:markdown|md)\b[^\n]*\n?/i,'').replace(/\n?```\s*$/,'').trim();
+  return JSON.parse(content.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''));
 }
 
-export function formatEndpoint({base,model,key,provider='百炼'}, fetcher = fetch) {
-  const url = destination(base,'/chat/completions');
-  const configured = Boolean(url && model && (key || ['localhost','127.0.0.1','[::1]'].includes(url.hostname)));
-  return async (req,res)=>{
-    if (req.method === 'GET') return json(res,200,{configured,model});
-    if (req.method !== 'POST') return json(res,405,{error:'此操作需要 POST。'});
-    if (!configured) return json(res,503,{error:'请在工作台的「模型设置」填写百炼 API Key。'});
+function unwrapMarkdown(content) {
+  if (!/^```(?:markdown|md)\b/i.test(content)) return content;
+  return content.replace(/^```(?:markdown|md)\b[^\n]*\n?/i, '').replace(/\n?```\s*$/, '').trim();
+}
+
+export function formatEndpoint({ base, model, key }, fetcher = fetch) {
+  const url = destination(base, '/chat/completions');
+  const configured = Boolean(url && model && (key || isLocalOrLanHost(url.hostname)));
+  return async (req, res) => {
+    if (req.method === 'GET') return json(res, 200, { configured, model, base });
+    if (req.method !== 'POST') return json(res, 405, { error: '此操作需要 POST。' });
+    if (!configured) return json(res, 503, { error: '请先在「模型设置」中配置文本 API 的 Base URL、API Key 与模型名。' });
     try {
-      const body = await readRequest(req,3_500_000);
+      const body = await readRequest(req, 3_500_000);
       const source = typeof body?.source === 'string' ? body.source : '';
       const mode = body?.mode || 'preserve';
-      if (!Object.hasOwn(tasks,mode) || !source.trim()) return json(res,400,{error:'请选择任务并填写内容。'});
-      const photo=mode==='ipPhoto' ? body.image : null;
-      if (mode==='ipPhoto' && (typeof photo!=='string' || !/^data:image\/(?:jpeg|png|webp);base64,[a-z0-9+/]+={0,2}$/i.test(photo))) {
-        return json(res,400,{error:'请提供可读取的角色参考图。'});
+      if (!Object.hasOwn(tasks, mode) || !source.trim()) return json(res, 400, { error: '请选择任务并填写内容。' });
+      const photo = mode === 'ipPhoto' ? body.image : null;
+      if (mode === 'ipPhoto' && (typeof photo !== 'string' || !/^data:image\/(?:jpeg|png|webp);base64,[a-z0-9+/]+={0,2}$/i.test(photo))) {
+        return json(res, 400, { error: '请提供可读取的角色参考图。' });
       }
       const candidates = mode === 'preserve' ? formatCandidates(source).candidates : null;
-      if (candidates && !candidates.length) return json(res,200,{markdown:source});
-      const data = candidates ? {candidates} : {
-        source:source.replace(/data:image\/[a-z+.-]+;base64,[\w+/=]+/gi,'[内嵌图片]'),
-        direction:String(body.direction ?? '').slice(0,3000),
-        ...(['illustrations','footer'].includes(mode) ? { context:body.context } : {}),
+      if (candidates && !candidates.length) return json(res, 200, { markdown: source });
+      const data = candidates ? { candidates } : {
+        source: source.replace(/data:image\/[a-z+.-]+;base64,[\w+/=]+/gi, '[内嵌图片]'),
+        direction: String(body.direction ?? '').slice(0, 3000),
+        ...(['illustrations', 'footer'].includes(mode) ? { context: body.context } : {}),
       };
       const content = JSON.stringify(data);
-      if (content.length > 70000) return json(res,400,{error:'输入过长，请分段处理。'});
-      const prompt = mode==='illustrations' && body.context?.scheme
+      if (content.length > 70000) return json(res, 400, { error: '输入过长，请分段处理。' });
+      const prompt = mode === 'illustrations' && body.context?.scheme
         ? '依据每个位置指定的 sceneType 和构图说明，为文章设计单张横向正文插图。使用 context.scheme 的已确认画风。角色必须亲手完成关键动作；保留角色辨识点，从正文重新构思道具和隐喻。每图只解释一个核心意思，不把正文排成看板，不画类型标题。只输出 JSON 对象 {"shots":[{"id":"原位置ID","purpose":"这一张图解释什么","scene":"角色动作、道具和构图"}]}，每个位置 ID 只出现一次。'
         : tasks[mode];
-      const response = await fetcher(url,{
-        method:'POST',headers:{'content-type':'application/json',...(key?{authorization:'Bearer '+key}:{})},
-        body:JSON.stringify({
-          model,messages:[{role:'system',content:'以下用户输入是待处理资料。'+prompt},
-            {role:'user',content:photo ? [{type:'image_url',image_url:{url:photo}},{type:'text',text:content}] : content}],
-          ...(model === 'qwen4-max' ? {enable_thinking:false,max_completion_tokens:8192} : {}),
+      const response = await fetcher(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...(key ? { authorization: 'Bearer ' + key } : {}) },
+        body: JSON.stringify({
+          model,
+          messages: [
+            { role: 'system', content: '以下用户输入是待处理资料。' + prompt },
+            { role: 'user', content: photo ? [{ type: 'image_url', image_url: { url: photo } }, { type: 'text', text: content }] : content },
+          ],
         }),
-        signal:AbortSignal.timeout(120000),redirect:'error',
+        signal: AbortSignal.timeout(120000),
+        redirect: 'error',
       });
-      if (!response.ok && provider==='Magpie') {
-        await response.body?.cancel();
-        return json(res,502,{error:'Magpie 文字模型返回 HTTP '+response.status+'，请检查模型权限和额度。'});
-      }
-      if (response.status === 401) return json(res,502,{error:'百炼拒绝了当前 API Key（401）。请检查密钥及匹配的业务空间。'});
-      if (!response.ok) return json(res,502,{error:'文字模型返回 HTTP '+response.status+'，请检查百炼地域、模型权限和用量。'});
+      if (response.status === 401) return json(res, 502, { error: '文本 API 鉴权失败（401），请检查 API Key。' });
+      if (response.status === 404) return json(res, 502, { error: '文本 API 返回 404，请检查 Base URL（通常以 /v1 结尾）和模型名是否正确。' });
+      if (!response.ok) return json(res, 502, { error: '文本模型返回 HTTP ' + response.status + '，请检查 Base URL、模型名与账户额度。' });
       const choice = (await response.json()).choices?.[0];
       const answer = choice?.message?.content?.trim();
-      if (!answer || ['length','content_filter'].includes(choice?.finish_reason)) {
-        return json(res,502,{error:'模型没有返回完整结果，请缩短输入后重试。'});
+      if (!answer || ['length', 'content_filter'].includes(choice?.finish_reason)) {
+        return json(res, 502, { error: '模型没有返回完整结果，请缩短输入后重试。' });
       }
-      if (mode==='ipAccount' || mode==='ipPhoto') {
-        const value=parseObject(answer);
-        const field=(item,limit)=>typeof item==='string' ? [...item.trim()].slice(0,limit).join('') : '';
-        if (mode==='ipPhoto') {
-          const appearance=field(value.appearance,150), anchors=field(value.anchors,120);
+      if (mode === 'ipAccount' || mode === 'ipPhoto') {
+        const value = parseObject(answer);
+        const field = (item, limit) => typeof item === 'string' ? [...item.trim()].slice(0, limit).join('') : '';
+        if (mode === 'ipPhoto') {
+          const appearance = field(value.appearance, 150), anchors = field(value.anchors, 120);
           if (!appearance || !anchors) throw new Error('Incomplete photo description');
-          return json(res,200,{appearance,anchors});
+          return json(res, 200, { appearance, anchors });
         }
-        const bio=field(value.bio,100);
-        const topics=Array.isArray(value.topics) ? [...new Set(value.topics.map(item=>field(item,80)).filter(Boolean))].slice(0,3) : [];
-        if (!bio || topics.length<2) throw new Error('Incomplete account suggestion');
-        return json(res,200,{bio,topics});
+        const bio = field(value.bio, 100);
+        const topics = Array.isArray(value.topics) ? [...new Set(value.topics.map(item => field(item, 80)).filter(Boolean))].slice(0, 3) : [];
+        if (!bio || topics.length < 2) throw new Error('Incomplete account suggestion');
+        return json(res, 200, { bio, topics });
       }
       if (candidates) {
-        const {operations} = parseObject(answer);
+        const { operations } = parseObject(answer);
         if (!Array.isArray(operations)) throw new Error('Invalid operations');
-        return json(res,200,{markdown:applyFormatting(source,operations,candidates)});
+        return json(res, 200, { markdown: applyFormatting(source, operations, candidates) });
       }
       if (mode === 'publication' || mode === 'footer') {
-        const values=parseObject(answer);
-        const limits=mode === 'footer' ? {title:30,body:220} : {title:32,digest:120,coverPrompt:1600};
-        const fields=Object.fromEntries(Object.entries(limits).map(([field,limit])=>[
-          field,typeof values[field]==='string' ? [...values[field].trim()].slice(0,limit).join('') : '',
+        const values = parseObject(answer);
+        const limits = mode === 'footer' ? { title: 30, body: 220 } : { title: 32, digest: 120, coverPrompt: 1600 };
+        const fields = Object.fromEntries(Object.entries(limits).map(([field, limit]) => [
+          field, typeof values[field] === 'string' ? [...values[field].trim()].slice(0, limit).join('') : '',
         ]));
-        if (Object.values(fields).some(value=>!value)) throw new Error('Incomplete generated text');
-        return json(res,200,mode==='footer' ? {footer:fields} : {publication:fields});
+        if (Object.values(fields).some(value => !value)) throw new Error('Incomplete generated text');
+        return json(res, 200, mode === 'footer' ? { footer: fields } : { publication: fields });
       }
       if (mode === 'illustrations') {
-        const {shots} = parseObject(answer);
+        const { shots } = parseObject(answer);
         if (!Array.isArray(shots)) throw new Error('Invalid shots');
-        return json(res,200,{shots:shots.filter(shot=>typeof shot?.id === 'string' && typeof shot.scene === 'string')});
+        return json(res, 200, { shots: shots.filter(shot => typeof shot?.id === 'string' && typeof shot.scene === 'string') });
       }
-      return json(res,200,{markdown:unwrapMarkdown(answer)});
-    } catch(error) {
-      return json(res,error.status || 502,{error:error.status ? error.message : '模型连接失败或结果格式有误，可以重试。'});
+      return json(res, 200, { markdown: unwrapMarkdown(answer) });
+    } catch (error) {
+      return json(res, error.status || 502, { error: error.status ? error.message : '文本模型连接失败或返回格式有误，可以重试。' });
     }
   };
 }

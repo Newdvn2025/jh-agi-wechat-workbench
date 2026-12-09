@@ -1,7 +1,9 @@
 node_modules/
 dist/
 .cloudflare/
+.workbuddy/
 .DS_Store
+*.log
 .env.local
 .env.*.local
 .paperroom-data/

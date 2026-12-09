@@ -3,7 +3,7 @@ import { requestAI } from './format-ui.js';
 
 export function openSettings({showDialog,button},tab='model') {
   const tabs='<nav class="tabs lab-tabs settings-tabs" aria-label="设置分类">'+
-    [['model','模型设置'],['keys','密钥设置']].map(([id,label])=>
+    [['model','模型设置'],['keys','公众号草稿箱']].map(([id,label])=>
       '<button type="button" data-settings-tab="'+id+'" aria-pressed="'+(id===tab)+'" class="'+(id===tab?'on':'')+'">'+label+'</button>').join('')+'</nav>';
   function render(_title,body,style) {
     showDialog('设置',tabs+body,style);

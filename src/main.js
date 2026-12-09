@@ -39,31 +39,7 @@ import {
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
 const toast = document.querySelector('#toast');
-const workspaceId = document.querySelector('meta[name="paperroom-workspace"]')?.content;
-const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
-if (!workspaceId && !isLocal) {
-  app.textContent = '工作区加载失败，请重新打开工作台。';
-  throw new Error('Missing account workspace');
-}
-const storageKey = 'paperroom.workspace.v2.' + (workspaceId || 'local');
-
-if (workspaceId) {
-  const checkWorkspace = async () => {
-    try {
-      const response = await fetch('/api/auth/email', { signal:AbortSignal.timeout(5000) });
-      if (response.ok && (await response.json()).workspaceId !== workspaceId) {
-        app.replaceChildren();
-        location.replace('/account/');
-      }
-    } catch { /* A temporary connection failure does not replace the open workspace. */ }
-  };
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') void checkWorkspace();
-  });
-  window.addEventListener('pageshow', event => {
-    if (event.persisted) void checkWorkspace();
-  });
-}
+const storageKey = 'paperroom.workspace.v2.local';
 const builtins = [
   ...[...themes].sort((a,b)=>Number(Boolean(b.featured))-Number(Boolean(a.featured)))
     .map(item => ({ ...item, kind:'quick', style:styleFor(item) })),

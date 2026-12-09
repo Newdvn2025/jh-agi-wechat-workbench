@@ -201,8 +201,7 @@ export function myPage() {
   return `<section class="hub-page my-hub">
     <div class="hub-head"><h1>我的</h1></div>
     <div class="my-menu">
-      <a class="my-menu-row" href="/account/">${icon('user',20)}<strong>账号与密码</strong>${icon('arrow',16)}</a>
-      ${entries.map(([id,url,glyph,label])=>`<a class="my-menu-row" href="./${url}" data-nav="${id}">${icon(glyph,20)}<strong>${label}</strong>${icon('arrow',16)}</a>`).join('')}
+      ${entries.map(([id,url,glyph,label])=>`<a class="my-menu-row" href="./${url}" data-nav="${id}">${icon(glyph,20)}<strong>${label}</strong>${icon(glyph==='user'?'arrow':'arrow',16)}</a>`).join('')}
       ${button('model-settings','设置',{glyph:'settings',classes:'my-menu-row'})}
     </div>
     <a class="text-btn hub-back" href="./templates" data-nav="templates">排版模板库</a>

@@ -2,144 +2,243 @@ import { readFile, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { destination, json, readRequest } from './format.js';
+import { destination, isLocalOrLanHost, json, readRequest } from './format.js';
 
-export const regions = {
-  'cn-beijing': {label:'中国大陆 · 北京',host:'dashscope.aliyuncs.com'},
-  'ap-southeast-1': {label:'新加坡',host:'dashscope-intl.aliyuncs.com'},
-  'cn-hongkong': {label:'中国香港',host:'cn-hongkong.dashscope.aliyuncs.com'},
-  'us-east-1': {label:'美国 · 弗吉尼亚',host:'dashscope-us.aliyuncs.com'},
-};
-const models = ['qwen4-max','qwen3.7-plus','qwen3.8-flash'];
-const defaultRegion = 'cn-beijing';
-const workspacePattern = /^(?:[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?)?$/i;
-const localHost = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i;
-const settingsPath = join(homedir(),'.config','paperroom','paperroom-model-settings.json');
+export const PROVIDER_PRESETS = [
+  {
+    id: 'openai',
+    label: 'OpenAI 官方',
+    textBaseUrl: 'https://api.openai.com/v1',
+    textModel: 'gpt-4.1-mini',
+    imageBaseUrl: 'https://api.openai.com/v1',
+    imageModel: 'gpt-image-1',
+  },
+  {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    textBaseUrl: 'https://api.deepseek.com/v1',
+    textModel: 'deepseek-chat',
+    imageBaseUrl: '',
+    imageModel: '',
+  },
+  {
+    id: 'siliconflow',
+    label: '硅基流动 SiliconFlow',
+    textBaseUrl: 'https://api.siliconflow.cn/v1',
+    textModel: 'Qwen/Qwen2.5-72B-Instruct',
+    imageBaseUrl: 'https://api.siliconflow.cn/v1',
+    imageModel: 'Kwai-Kolors/Kolors',
+  },
+  {
+    id: 'dashscope',
+    label: '阿里云百炼（兼容）',
+    textBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    textModel: 'qwen-max',
+    imageBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    imageModel: 'qwen-image-plus',
+  },
+  {
+    id: 'openrouter',
+    label: 'OpenRouter',
+    textBaseUrl: 'https://openrouter.ai/api/v1',
+    textModel: 'openai/gpt-4.1-mini',
+    imageBaseUrl: '',
+    imageModel: '',
+  },
+  {
+    id: 'ollama',
+    label: 'Ollama 本机',
+    textBaseUrl: 'http://127.0.0.1:11434/v1',
+    textModel: 'qwen2.5:14b',
+    imageBaseUrl: '',
+    imageModel: '',
+  },
+];
 
-function bail(message,status=400) {
-  throw Object.assign(new Error(message),{status});
+const settingsPath = join(homedir(), '.config', 'paperroom', 'paperroom-model-settings.json');
+
+function bail(message, status = 400) {
+  throw Object.assign(new Error(message), { status });
 }
 
 function normalizeKey(input) {
-  if (input === undefined) return '';
+  if (input === undefined || input === null) return '';
   if (typeof input !== 'string') bail('请粘贴 API Key 的文本。');
-  let key=input.replace(/[\u200b-\u200d\ufeff]/g,'').trim();
-  key=key.replace(/^(?:authorization:\s*)?bearer\s+/i,'').trim();
-  if (/^(?:"[^"]*"|'[^']*'|“[^”]*”|‘[^’]*’)$/.test(key)) key=key.slice(1,-1).trim();
-  if (key && !/^[\x21-\x7e]+$/.test(key)) bail('Key 中间有空格、换行或非英文字符。请复制控制台中完整的 Key。');
+  let key = input.replace(/[\u200b-\u200d\ufeff]/g, '').trim();
+  key = key.replace(/^(?:authorization:\s*)?bearer\s+/i, '').trim();
+  if (/^(?:"[^"]*"|'[^']*'|“[^”]*”|‘[^’]*’)$/.test(key)) key = key.slice(1, -1).trim();
+  if (key && !/^[\x21-\x7e]+$/.test(key)) bail('API Key 中包含空格、换行或非英文字符，请重新复制。');
   return key;
 }
 
-export function modelSettings(env,{path=settingsPath,fetcher=fetch,testModels={}}={}) {
-  const envWorkspace=env.DASHSCOPE_WORKSPACE_ID || '';
-  const defaults={
-    apiKey:env.PAPERROOM_AI_API_KEY || env.DASHSCOPE_API_KEY || '',
-    region:defaultRegion,
-    workspace:workspacePattern.test(envWorkspace) ? envWorkspace : '',
-    model:env.PAPERROOM_AI_MODEL || models[0],
+function normalizeBaseUrl(input, label) {
+  const value = typeof input === 'string' ? input.trim().replace(/\/+$/, '') : '';
+  if (!value) return '';
+  const checked = destination(value, '/chat/completions');
+  if (!checked) bail(`${label} 格式无效，请填写以 https://（或本机/局域网 http://）开头的 Base URL。`);
+  return value;
+}
+
+function normalizeModel(input) {
+  return typeof input === 'string' ? input.trim().slice(0, 120) : '';
+}
+
+function maskKey(key) {
+  if (!key) return '';
+  if (key.length <= 8) return '••••';
+  return key.slice(0, 4) + '…' + key.slice(-4);
+}
+
+export function modelSettings(env, { path = settingsPath, fetcher = fetch } = {}) {
+  const defaultTextBase = (env.OPENAI_TEXT_BASE_URL || env.OPENAI_BASE_URL || env.PAPERROOM_AI_BASE_URL || 'https://api.openai.com/v1').trim();
+  const defaultTextKey = (env.OPENAI_TEXT_API_KEY || env.OPENAI_API_KEY || env.PAPERROOM_AI_API_KEY || '').trim();
+  const defaultTextModel = (env.OPENAI_TEXT_MODEL || env.PAPERROOM_AI_MODEL || 'gpt-4.1-mini').trim();
+  const defaultImageBase = (env.OPENAI_IMAGE_BASE_URL || env.PAPERROOM_AI_IMAGE_BASE_URL || '').trim();
+  const defaultImageKey = (env.OPENAI_IMAGE_API_KEY || env.PAPERROOM_AI_IMAGE_API_KEY || '').trim();
+  const defaultImageModel = (env.OPENAI_IMAGE_MODEL || env.PAPERROOM_AI_IMAGE_MODEL || 'gpt-image-1').trim();
+
+  const defaults = {
+    text: { baseUrl: defaultTextBase, apiKey: defaultTextKey, model: defaultTextModel },
+    image: {
+      useTextAuth: !defaultImageBase && !defaultImageKey,
+      baseUrl: defaultImageBase,
+      apiKey: defaultImageKey,
+      model: defaultImageModel,
+    },
   };
-  const imageModel=env.PAPERROOM_AI_IMAGE_MODEL || 'qwen-image-3.0-pro';
-  const standardImageModel=env.PAPERROOM_AI_IMAGE_STANDARD_MODEL || 'qwen-image-3.0';
 
   async function load() {
-    try {return JSON.parse(await readFile(path,'utf8'));}
-    catch(error) {if (error.code==='ENOENT') return null; throw error;}
+    try {
+      const parsed = JSON.parse(await readFile(path, 'utf8'));
+      if (parsed && typeof parsed === 'object' && parsed.text) return parsed;
+      return null;
+    } catch (error) {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    }
   }
 
   function resolve(saved) {
-    const options=saved || defaults;
-    const {region,workspace,apiKey:key,model}=options;
-    const domain=workspace ? workspace+'.'+region+'.maas.aliyuncs.com' : regions[region].host;
-    const base='https://'+domain+'/compatible-mode/v1';
-    const imageBase=!saved && (env.PAPERROOM_AI_IMAGE_BASE_URL || env.PAPERROOM_AI_BASE_URL);
+    const active = saved || defaults;
+    const textBase = active.text?.baseUrl || defaults.text.baseUrl;
+    const textKey = active.text?.apiKey ?? defaults.text.apiKey;
+    const textModel = active.text?.model || defaults.text.model;
+    const useTextAuth = active.image?.useTextAuth !== false;
+    const imageBase = useTextAuth ? textBase : (active.image?.baseUrl || '');
+    const imageKey = useTextAuth ? textKey : (active.image?.apiKey || '');
+    const imageModel = active.image?.model || '';
     return {
-      text:{key,model,base:(!saved && env.PAPERROOM_AI_BASE_URL) || base},
-      image:{key,model:imageModel,standardModel:standardImageModel,
-        ...(imageBase ? {base:imageBase} : {nativeBase:'https://'+domain})},
+      text: { base: textBase, key: textKey, model: textModel },
+      image: { base: imageBase, key: imageKey, model: imageModel },
     };
   }
+
   function describe(saved) {
-    const active=saved || defaults;
-    const setup=saved || {region:defaultRegion,workspace:'',model:models[0]};
+    const resolved = resolve(saved);
+    const active = saved || defaults;
+    const textUrl = destination(resolved.text.base, '/chat/completions');
+    const imageUrl = destination(resolved.image.base, '/images/generations');
     return {
-      configured:Boolean(active.apiKey), saved:Boolean(saved),
-      region:setup.region, workspace:setup.workspace, model:setup.model, activeModel:active.model,
-      regions:Object.entries(regions).map(([id,{label}])=>({id,label})),
-      imageModel,standardImageModel,
-      testModels,
+      saved: Boolean(saved),
+      textConfigured: Boolean(textUrl && resolved.text.model && (resolved.text.key || isLocalOrLanHost(textUrl.hostname))),
+      imageConfigured: Boolean(imageUrl && resolved.image.model && (resolved.image.key || isLocalOrLanHost(imageUrl.hostname))),
+      text: {
+        baseUrl: active.text?.baseUrl || defaults.text.baseUrl,
+        model: active.text?.model || defaults.text.model,
+        hasKey: Boolean(active.text?.apiKey),
+        keyHint: maskKey(active.text?.apiKey || ''),
+      },
+      image: {
+        useTextAuth: active.image?.useTextAuth !== false,
+        baseUrl: active.image?.baseUrl || '',
+        model: active.image?.model ?? defaults.image.model,
+        hasKey: Boolean(active.image?.apiKey),
+        keyHint: maskKey(active.image?.apiKey || ''),
+      },
+      presets: PROVIDER_PRESETS,
     };
   }
-  function validate(input,saved) {
-    const key=normalizeKey(input.key) || saved?.apiKey;
-    if (!key) bail('请先填写百炼 API Key。');
-    if (/^sk-sp-/i.test(key)) {
-      bail('这是百炼套餐专用 Key（sk-sp-）。请在百炼的「API Key 管理」复制按量付费通用 Key。',422);
-    }
-    const region=input.region ?? saved?.region ?? defaultRegion;
-    const workspace=input.workspace ?? saved?.workspace ?? '';
-    const model=input.model ?? saved?.model ?? models[0];
-    if (!Object.hasOwn(regions,region) || ![...models,saved?.model].includes(model) || typeof workspace!=='string' || !workspacePattern.test(workspace)) {
-      bail('请检查模型、地域与业务空间 ID。');
-    }
-    return {apiKey:key,region,workspace,model};
+
+  function buildConfig(input, saved) {
+    const prev = saved || defaults;
+    const textBaseUrl = normalizeBaseUrl(input.text?.baseUrl ?? prev.text.baseUrl, '文本 API Base URL');
+    const textModel = normalizeModel(input.text?.model ?? prev.text.model);
+    const typedTextKey = normalizeKey(input.text?.apiKey);
+    const textApiKey = input.text?.clearKey ? '' : (typedTextKey || prev.text.apiKey || '');
+    if (!textBaseUrl) bail('请填写文本 API 的 Base URL（如 https://api.openai.com/v1）。');
+    if (!textModel) bail('请填写文本模型名称（如 gpt-4.1-mini、deepseek-chat）。');
+
+    const useTextAuth = input.image?.useTextAuth !== false;
+    const imageBaseUrl = useTextAuth ? '' : normalizeBaseUrl(input.image?.baseUrl ?? prev.image.baseUrl, '图像 API Base URL');
+    const typedImageKey = normalizeKey(input.image?.apiKey);
+    const imageApiKey = useTextAuth ? '' : (input.image?.clearKey ? '' : (typedImageKey || prev.image.apiKey || ''));
+    const imageModel = normalizeModel(input.image?.model ?? prev.image.model);
+
+    return {
+      text: { baseUrl: textBaseUrl, apiKey: textApiKey, model: textModel },
+      image: { useTextAuth, baseUrl: imageBaseUrl, apiKey: imageApiKey, model: imageModel },
+    };
   }
+
   async function save(config) {
-    const temporary=path+'.'+randomUUID()+'.tmp';
-    await mkdir(dirname(path),{recursive:true,mode:0o700});
+    const temporary = path + '.' + randomUUID() + '.tmp';
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
     try {
-      await writeFile(temporary,JSON.stringify(config),{mode:0o600,flag:'wx'});
-      await rename(temporary,path);
-    } finally {await rm(temporary,{force:true});}
+      await writeFile(temporary, JSON.stringify(config, null, 2), { mode: 0o600, flag: 'wx' });
+      await rename(temporary, path);
+    } finally {
+      await rm(temporary, { force: true });
+    }
   }
-  async function test(config,region) {
-    const {key,base,model}=config.text;
+
+  async function testText(config) {
+    const { base, key, model } = config.text;
+    const url = destination(base, '/chat/completions');
+    if (!url || !model) bail('请先填写完整的文本 Base URL 和模型名称。');
+    if (!key && !isLocalOrLanHost(url.hostname)) bail('请先填写文本 API Key（仅本机/局域网模型允许留空）。');
     let response;
     try {
-      response=await fetcher(destination(base,'/chat/completions'),{
-        method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+key},
-        body:JSON.stringify({model,messages:[{role:'user',content:'Reply OK.'}],enable_thinking:false,max_completion_tokens:32}),
-        redirect:'error',signal:AbortSignal.timeout(18000),
+      response = await fetcher(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...(key ? { authorization: 'Bearer ' + key } : {}) },
+        body: JSON.stringify({ model, messages: [{ role: 'user', content: 'Reply OK.' }], max_tokens: 16 }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(18000),
       });
     } catch {
-      bail('连接百炼失败或超时，请稍后重试。',502);
+      bail('连接文本 API 失败或超时，请检查 Base URL 与网络连通性。', 502);
     }
     if (!response.ok) await response.body?.cancel();
-    const regionLabel=region ? regions[region].label : '环境配置的接入地址';
-    if (response.status===401) bail('百炼返回 401（'+regionLabel+'）。请核对 Key 是否完整；如果 Key 来自其他地域，请展开「高级设置」切换。',422);
-    if (response.status===403 || response.status===404) bail('百炼返回 '+response.status+'（'+regionLabel+'）。请检查当前 Key 对 '+model+' 的权限和该地域的模型可用性。',422);
-    if (response.status===429) bail('百炼返回 429。请检查账户额度或稍后重试。',429);
-    if (!response.ok) bail('文字模型返回 HTTP '+response.status+'。请检查模型权限与用量。',502);
-    const result=await response.json().catch(()=>null);
-    if (!result?.choices?.[0]?.message?.content?.trim()) bail('百炼未返回可验证的文字结果，请稍后重试。',502);
+    if (response.status === 401) bail('文本 API 返回 401：API Key 无效或已过期。', 422);
+    if (response.status === 403 || response.status === 404) bail(`文本 API 返回 ${response.status}：请检查 Base URL（是否需要 /v1）及模型名「${model}」是否可用。`, 422);
+    if (response.status === 429) bail('文本 API 返回 429：请求过于频繁或账户余额不足。', 429);
+    if (!response.ok) bail(`文本 API 返回 HTTP ${response.status}，请检查接口配置。`, 502);
+    const result = await response.json().catch(() => null);
+    if (!result?.choices?.[0]?.message?.content?.trim()) bail('文本 API 已响应，但未返回标准 OpenAI choices 内容。', 502);
   }
+
   return {
-    async current() {return resolve(await load());},
-    async endpoint(req,res) {
-      if (!localHost.test(req.headers.host || '')) return json(res,403,{error:'请在本机打开模型设置。'});
+    async current() { return resolve(await load()); },
+    async endpoint(req, res) {
       try {
-        const saved=await load();
-        if (req.method==='GET') return json(res,200,describe(saved));
-        if (req.method!=='POST') return json(res,405,{error:'此操作需要 POST。'});
-        const input=await readRequest(req,4096);
-        if (input?.action==='reset') {
-          await rm(path,{force:true});
-          return json(res,200,describe(null));
+        const saved = await load();
+        if (req.method === 'GET') return json(res, 200, describe(saved));
+        if (req.method !== 'POST') return json(res, 405, { error: '此操作需要 POST。' });
+        const input = await readRequest(req, 8192);
+        if (input?.action === 'reset') {
+          await rm(path, { force: true });
+          return json(res, 200, describe(null));
         }
-        if (input?.action!=='test' && input?.action!=='save') bail('模型设置操作无效。');
-        if (input.action==='test' && !normalizeKey(input.key) && !saved && defaults.apiKey) {
-          if (/^sk-sp-/i.test(defaults.apiKey) && !env.PAPERROOM_AI_BASE_URL) {
-            bail('环境中配置的是百炼套餐专用 Key（sk-sp-）。请填写按量付费通用 Key。',422);
-          }
-          await test(resolve(null));
-          return json(res,200,{ok:true});
+        if (input?.action !== 'test' && input?.action !== 'save') bail('模型设置操作无效。');
+        const config = buildConfig(input, saved);
+        if (input.action === 'test') {
+          await testText(resolve(config));
+          return json(res, 200, { ok: true });
         }
-        const config=validate(input,saved);
-        await test(resolve(config),config.region);
-        if (input.action==='test') return json(res,200,{ok:true});
         await save(config);
-        return json(res,200,describe(config));
-      } catch(error) {
-        return json(res,error.status || 502,{error:error.status ? error.message : '模型设置暂时无法读取、保存或连接。'});
+        return json(res, 200, describe(config));
+      } catch (error) {
+        return json(res, error.status || 502, { error: error.status ? error.message : '模型设置读取或保存失败。' });
       }
     },
   };
