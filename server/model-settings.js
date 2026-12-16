@@ -12,6 +12,14 @@ export const PROVIDER_PRESETS = [
     textModel: 'deepseek-chat',
     imageBaseUrl: '',
     imageModel: '',
+    textModels: [
+      { id: 'deepseek-chat', badge: '★ 推荐 · 综合写作主力', note: '中文语感自然、去 AI 味强、性价比极高，适合 80% 公众号成稿与改稿。', recommended: true },
+      { id: 'deepseek-reasoner', badge: '深度思考 · 逻辑长文', note: '带深度推理链，适合行业分析、观点拆解与高密度干货长文（速度略慢）。' },
+      { id: 'deepseek-v3', badge: '通用 V3 · 稳定均衡', note: '结构规整、遵循指令稳，适合排版整理与标题摘要提炼。' },
+      { id: 'deepseek-r1', badge: '深度推理 · 复杂选题', note: '擅长复杂逻辑推演与框架梳理，适合深度复盘类专栏。' },
+      { id: 'deepseek-coder', badge: '技术专栏 · 代码友好', note: '适合技术教程、AI 工具测评与代码讲解类公众号。' },
+    ],
+    imageModels: [],
   },
   {
     id: 'volcengine',
@@ -20,6 +28,20 @@ export const PROVIDER_PRESETS = [
     textModel: 'doubao-seed-1-6-250615',
     imageBaseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
     imageModel: 'doubao-seedream-3-0-t2i-250415',
+    textModels: [
+      { id: 'doubao-seed-1-6-250615', badge: '★ 推荐 · 豆包旗舰写作', note: '中文网感好、节奏流畅，兼顾思考与速度，适合爆款图文与自媒体口吻。', recommended: true },
+      { id: 'doubao-seed-1-6-thinking-250615', badge: '深度思考 · 观点剖析', note: '擅长多角度论证与长文框架设计，适合深度专栏与商业分析。' },
+      { id: 'doubao-seed-1-6-flash-250615', badge: '极速响应 · 排版润色', note: '生成速度极快、成本低，适合快速 Markdown 整理与标题摘要生成。' },
+      { id: 'doubao-1-5-pro-32k-250115', badge: '经典主力 · 稳定输出', note: '文风沉稳克制，适合资讯解读、企业号与科普文章。' },
+      { id: 'deepseek-v3-250324', badge: '方舟托管 DeepSeek', note: '在火山方舟内直接调用满血 DeepSeek，免单独注册，长文文笔出色。' },
+    ],
+    imageModels: [
+      { id: 'doubao-seedream-3-0-t2i-250415', badge: '★ 推荐 · 质感与中文理解最强', note: '手绘与 3D IP 质感极佳，中文提示词理解准，公众号封面与正文插图首选。', recommended: true },
+      { id: 'doubao-seedream-4-0-250828', badge: '新一代旗舰 · 高清细腻', note: '更高分辨率与细节表现，适合个人 IP 资产全景卡与品牌海报。' },
+      { id: 'doubao-seededit-3-0-i2i-250628', badge: '参考图编辑 · IP 一致性', note: '专为垫图/改图优化，适合基于个人照片微调角色动作与场景。' },
+      { id: 'doubao-seedream-2-0-t2i', badge: '经典轻量 · 出图更快', note: '速度更快、成本更低，适合快速试稿与批量概念配图。' },
+      { id: 'general-v2.1', badge: '写实摄影 · 自然光影', note: '偏写实摄影与自然光影风格，适合生活随笔与游记配图。' },
+    ],
   },
   {
     id: 'dashscope',
@@ -28,6 +50,20 @@ export const PROVIDER_PRESETS = [
     textModel: 'qwen-max',
     imageBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
     imageModel: 'qwen-image-plus',
+    textModels: [
+      { id: 'qwen-max', badge: '★ 推荐 · 通义旗舰长文', note: '综合中文写作能力最强，结构严谨、细节扎实，适合主力成稿与 6 维精修。', recommended: true },
+      { id: 'qwen-plus', badge: '均衡性价比 · 日常主力', note: '速度与文笔兼得、价格亲民，适合高频日更与文章润色。' },
+      { id: 'qwen-turbo', badge: '超快低价 · 排版摘要', note: '毫秒级响应，适合快速 Markdown 格式化、提炼标题摘要与配图规划。' },
+      { id: 'qwq-plus', badge: '深度推理 · 逻辑拆解', note: '擅长复杂选题构思、方法论提炼与深度观点展开。' },
+      { id: 'qwen-long', badge: '超长上下文 · 风格萃取', note: '支持超长参考资料与多篇样文导入，适合长文改稿与个人文风萃取。' },
+    ],
+    imageModels: [
+      { id: 'qwen-image-plus', badge: '★ 推荐 · 通义旗舰生图', note: '中文语义理解精准，手绘插画与扁平海报还原度高，适合正文插图与封面。', recommended: true },
+      { id: 'qwen-image', badge: '标准主力 · 性价比高', note: '出图稳定、单张成本更低，适合日常文章多图批量生成。' },
+      { id: 'wanx2.1-t2i-plus', badge: '万相高质 · 细节丰富', note: '光影与构图更精致，适合 2.35:1 宽幅封面与品牌海报。' },
+      { id: 'wanx2.1-t2i-turbo', badge: '万相极速 · 快速出图', note: '生成速度极快，适合快速预览创意方向与草稿配图。' },
+      { id: 'flux-schnell', badge: 'Flux 极速 · 艺术设计感', note: '偏欧美插画与艺术设计感，出图快，适合科技与设计类文章。' },
+    ],
   },
   {
     id: 'tencent',
@@ -36,6 +72,14 @@ export const PROVIDER_PRESETS = [
     textModel: 'hunyuan-turbos-latest',
     imageBaseUrl: '',
     imageModel: '',
+    textModels: [
+      { id: 'hunyuan-turbos-latest', badge: '★ 推荐 · 混元主力旗舰', note: '响应快、中文表达贴合微信生态阅读习惯，适合日常公众号写作与改稿。', recommended: true },
+      { id: 'hunyuan-t1-latest', badge: '深度思考 · 逻辑长文', note: '强推理能力，适合深度观察、观点评论与复杂结构拆解。' },
+      { id: 'hunyuan-large', badge: '高质长文 · 细腻表达', note: '文风成熟自然，适合人物访谈、故事叙事与品牌专栏。' },
+      { id: 'hunyuan-standard', badge: '稳定均衡 · 通用排版', note: '成本适中、输出稳定，适合常规润色、摘要与栏目日更。' },
+      { id: 'hunyuan-lite', badge: '极速轻量 · 免费额度友好', note: '适合纯排版整理、简单扩写与高频轻量测试。' },
+    ],
+    imageModels: [],
   },
   {
     id: 'gemini',
@@ -44,6 +88,20 @@ export const PROVIDER_PRESETS = [
     textModel: 'gemini-2.5-flash',
     imageBaseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
     imageModel: 'imagen-3.0-generate-002',
+    textModels: [
+      { id: 'gemini-2.5-flash', badge: '★ 推荐 · 极速全能主力', note: '速度快、长文本理解强、多模态识图准，适合日常写作与参考图分析。', recommended: true },
+      { id: 'gemini-2.5-pro', badge: '顶级旗舰 · 深度长文', note: '推理与文笔顶级，适合高难度深度专题、跨题材风格萃取与 6 维精修。' },
+      { id: 'gemini-2.5-flash-lite', badge: '极致省钱 · 快速排版', note: '成本极低、响应极快，适合批量排版、摘要与配图方案规划。' },
+      { id: 'gemini-2.0-flash', badge: '经典稳定 · 均衡输出', note: '输出格式稳定，适合常规公众号写作与 Mermaid 流程图生成。' },
+      { id: 'gemini-2.0-flash-thinking-exp', badge: '思考实验版 · 选题构思', note: '适合脑暴选题方向与拆解复杂逻辑框架。' },
+    ],
+    imageModels: [
+      { id: 'imagen-3.0-generate-002', badge: '★ 推荐 · 摄影级与插画旗舰', note: '光影真实、构图高级、极少崩脸崩手，适合精品封面与编辑插画。', recommended: true },
+      { id: 'imagen-3.0-fast-generate-001', badge: '极速版 · 高效试稿', note: '出图速度提升明显，适合批量生成多张正文配图。' },
+      { id: 'imagen-4.0-generate-preview-06-06', badge: 'Imagen 4 · 细节升级', note: '细节与文字渲染更强，适合信息图看板与品牌海报。' },
+      { id: 'imagen-4.0-ultra-generate-preview-06-06', badge: 'Imagen 4 Ultra · 顶级画质', note: '最高画质档位，适合重要专栏头图与个人 IP 资产卡。' },
+      { id: 'imagen-4.0-fast-generate-preview-06-06', badge: 'Imagen 4 Fast · 均衡高效', note: '兼顾新一代画质与出图速度，适合高频图文配图。' },
+    ],
   },
   {
     id: 'openai',
@@ -52,6 +110,20 @@ export const PROVIDER_PRESETS = [
     textModel: 'gpt-4.1-mini',
     imageBaseUrl: 'https://api.openai.com/v1',
     imageModel: 'gpt-image-1',
+    textModels: [
+      { id: 'gpt-4.1-mini', badge: '★ 推荐 · 均衡高性价比', note: '遵循指令精准、格式零出错，适合日常写作、排版与配图规划。', recommended: true },
+      { id: 'gpt-4.1', badge: '旗舰写作 · 精细控文', note: '长文质量与风格模仿极强，适合高质量专栏与 6 维精修。' },
+      { id: 'gpt-4o', badge: '全能多模态 · 图文兼修', note: '理解参考图准确、文风自然，适合带照片 IP 分析与全流程创作。' },
+      { id: 'o4-mini', badge: '高效推理 · 逻辑拆解', note: '擅长结构化论证与硬核干货拆解。' },
+      { id: 'gpt-4.1-nano', badge: '极速低价 · 轻量整理', note: '适合纯 Markdown 整理、标题摘要等高频轻量任务。' },
+    ],
+    imageModels: [
+      { id: 'gpt-image-1', badge: '★ 推荐 · 综合旗舰 & 垫图最强', note: '指令遵循极强、支持参考图编辑，个人 IP 一致性与信息图效果出色。', recommended: true },
+      { id: 'gpt-image-1-mini', badge: '轻量版 · 性价比高', note: '价格更低、出图更快，适合日常多张正文插图。' },
+      { id: 'dall-e-3', badge: '经典插画 · 创意丰富', note: '艺术感与插画氛围强，适合观点随笔与故事类封面。' },
+      { id: 'dall-e-2', badge: '经典经济 · 快速草图', note: '成本低，适合简单图标与概念草图。' },
+      { id: 'gpt-image-1.5', badge: '新版旗舰 · 细节增强', note: '更高细节与色彩还原，适合精品海报与品牌视觉。' },
+    ],
   },
   {
     id: 'ollama',
@@ -60,6 +132,14 @@ export const PROVIDER_PRESETS = [
     textModel: 'qwen2.5:14b',
     imageBaseUrl: '',
     imageModel: '',
+    textModels: [
+      { id: 'qwen2.5:14b', badge: '★ 推荐 · 本机中文主力', note: '16G+ 显存/内存流畅运行，中文排版与写作质量均衡。', recommended: true },
+      { id: 'qwen2.5:7b', badge: '轻量极速 · 8G 内存可跑', note: '适合轻薄本快速排版与摘要整理。' },
+      { id: 'deepseek-r1:14b', badge: '本机推理 · 逻辑拆解', note: '本地离线思考模型，适合观点分析与提纲梳理。' },
+      { id: 'qwen3:14b', badge: '通义新一代 · 综合升级', note: '新一代开源中文主力，指令遵循与文笔更稳。' },
+      { id: 'gemma3:12b', badge: 'Google 开源 · 轻量多语', note: '排版结构工整，适合双语与资讯类内容整理。' },
+    ],
+    imageModels: [],
   },
 ];
 
