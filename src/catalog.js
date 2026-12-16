@@ -1,27 +1,40 @@
 import { extraPalettes } from './extra-palettes.js';
 
 export const cover = './images/coast.jpg';
-export const demo = `# 去海边，把日子过慢一点
+export const demo = `# 赛博净弘公众号工作台 · 3 分钟上手指南
 
-把忙碌留在身后，给自己一个只听海浪的下午。
+从一句选题到成稿、专属 IP 配图、精排与一键推送草稿箱，这份内置示例本身就是你的**完整操作手册**。
 
-![沿海步道和远处的海](${cover})
+\`\`\`mermaid
+flowchart TD
+  A["1. 配模型 / 充点数"] --> B["2. 建风格与个人 IP"]
+  B --> C["3. AI 写稿与 6 维改稿"]
+  C --> D["4. 精排并推送草稿箱"]
+\`\`\`
 
-## 沿着海岸线走
+## 第一步：连接 AI 能力（双模式自由选）
 
-到了海边，才发现风比想象中轻。沿着矮矮的草坡走，海面上偶尔闪过一点白光，像有人把碎镜片洒进了水里。
+进入左侧 **「AI 模型配置」**，即可一键接入 **DeepSeek、火山引擎方舟、阿里云百炼、腾讯云混元、Google Gemini** 或任意 OpenAI 兼容接口，文本模型与生图模型可分别独立配置。
 
-> 人总要有一段时间，做一点没有目的的事。
+> **双模式优先策略**：线上版支持自带 API Key 与点数两种方式——配置自有 API Key 后优先走你自己的 Key（不扣点数）；未配置则自动走平台预置模型（兑换点数按次扣点）。开源本地版直接填自己的 API Key 即可畅用。
 
-### 记下这一天
+## 第二步：沉淀你的专属品牌资产
 
-- 把导航关掉，跟着脚下的小路走。
-- 挑一块能看见海的石头，看潮水来回。
-- 写下当时的声音、气味，以及你在想什么。
+### 三件事，让每篇文章自带辨识度
 
-## 黄昏之前
+- **风格与栏目**：贴入 1–3 段历史代表作，一键萃取去 AI 味的专属写作风格，并绑定到常用栏目配方。
+- **我的 IP**：3 步生成个人 IP 资产全景卡，文章选中 IP 后自动联动品牌四色、开篇名片、正文插图与文末星标卡。
+- **排版模板库**：20+ 套主题与 6 种纸张纹理随时一键切换，手机端与 PC 端实时同步预览。
 
-买一杯热茶，坐一会儿，再回家。`;
+## 第三步：高效出稿与发布
+
+| 创作场景 | 推荐入口 | 核心能力 |
+| --- | --- | --- |
+| 日常快速出稿 | AI 创作台 / 快速排版 | 选题写全文、6 维精修改稿、自动生成 Mermaid 流程图 |
+| 精细版面设计 | 自由排版 | 组件级拖拽微调、单段落换样式、暗黑模式预览 |
+| 最终交付发布 | 发布与推送 | AI 生成标题 / 摘要 / 封面，一键复制到公众号或直推草稿箱 |
+
+现在就可以直接修改左侧正文，或点击右上角 **「复制到公众号」** 体验真实排版效果。`;
 
 export const palettes = [
   { id:'fern', name:'松风与麦穗', color:'#246448', accent:'#cbab67', pale:'#eff4ed', paper:'#fbfcf8', ink:'#293932' },
@@ -39,35 +52,33 @@ export const palettes = [
   ...extraPalettes,
 ];
 
-export const styleSample = `# 给日常留一点空白
+export const styleSample = `# 赛博净弘公众号工作台 · 排版样式预览
 
-用**一套颜色与标题节奏**，把日常记录串成一篇好读的文章。
+用**一套品牌色与标题节奏**，把公众号长文排成清晰好读的阅读体验。
 
-## 从一个小问题出发
+## 第一步：确定文章层次
 
-### 留意平时错过的事
+### 用标题与引用建立阅读呼吸感
 
-> 把一个细节写清楚，就足够让读者进入现场。
+> 好的公众号排版不需要花哨装饰，只需让读者 3 秒抓住重点。
 
-- 记下看到的画面
-- 留一个问题给下一次观察
+- 主标题定调，章节标题拆分逻辑
+- 关键结论用引用块与少量加粗突出
 
-## 整理今天的笔记
+## 第二步：对比结构与代码示例
 
-| 观察 | 记录 |
+| 方式 | 适用场景 |
 | --- | --- |
-| 日光 | 晴朗 |
-| 时段 | 傍晚 |
+| 自有 API Key | DeepSeek / 火山 / 阿里云 / 腾讯云 / Gemini，免扣点 |
+| 平台点数模式 | 免配 Key，兑换点数即开即用 |
 
 ~~~text
-记录一个值得重读的瞬间。
+点击右上角「复制到公众号」或「去推送草稿箱」，保留完整内联样式。
 ~~~
 
 ---
 
-![海崖和海面](${cover})
-
-下一次路过这里，也许会看见另一件事。`;
+切换左侧配色与纸张背景，即可实时预览不同主题效果。`;
 
 export const defaults = {
   theme: 'field', palette: 'fern', font: 'sans', size: 15, line: 1.85, gap: 15,
@@ -76,7 +87,7 @@ export const defaults = {
 };
 
 export const themes = [
-  { id: 'field', name: '山野手记', purpose: '生活随笔', palette: 'fern', layout: 'journal', headline: '去海边，\n把日子过慢一点', deck: '日常里的一段留白' },
+  { id: 'field', name: '山野手记', purpose: '教程知识', palette: 'fern', layout: 'journal', headline: '3 分钟上手\n公众号工作台', deck: '从选题到推送草稿箱' },
   { id: 'press', name: '黑白周刊', purpose: '观点评论', palette: 'ink', layout: 'press', headline: '一周观察', deck: '记录值得继续追问的问题' },
   { id: 'guide', name: '清晰指南', purpose: '教程知识', palette: 'blue', layout: 'guide', headline: '写一份\n清晰的指南', deck: '从第一步开始' },
   { id: 'letter', name: '复古信笺', purpose: '生活随笔', palette: 'clay', layout: 'letter', headline: '写给你的信', deck: '把没说完的话写在纸上' },
@@ -108,7 +119,7 @@ export const themes = [
 ];
 
 export const compositions = [
-  { id:'walk', name:'周末漫游', purpose:'生活随笔', theme:'field', headline:'跟着风走', deck:'周末有一条小路', markdown:demo },
+  { id:'walk', name:'上手教程', purpose:'教程知识', theme:'field', headline:'3 分钟上手指南', deck:'从配模型到推送草稿箱', markdown:demo },
   { id:'event', name:'活动预告', purpose:'活动公告', theme:'letter', headline:'在周六见面', deck:'时间、地点、报名方式', markdown:'# 在周六见面\n\n> 一起做一件平时没空做的小事。\n\n## 活动安排\n\n周六 15:00 · 请在报名后查看具体地点。\n\n## 报名方式\n\n在留言区留下你的报名意向。\n\n---\n\n名额有限，期待与你见面。' },
   { id:'interview', name:'一席对话', purpose:'人物访谈', theme:'story', headline:'与她谈谈日常', deck:'一次围绕日常展开的对话', markdown:'# 与她谈谈日常\n\n> 生活里有哪些声音，值得我们再听一次？\n\n## 这次对话\n\n请在这里介绍受访者与这期话题。\n\n### 你最想留住的一段时间是什么？\n\n在这里整理回答。\n\n---\n\n谢谢你读到这里。' },
   { id:'lesson', name:'从零开始', purpose:'教程知识', theme:'guide', headline:'从零开始', deck:'步骤清晰，案例实用', markdown:'# 从零开始\n\n先写下读完这篇文章后，读者能做成的事。\n\n## 准备工作\n\n- 列出要用到的工具\n- 确认需要提前准备的材料\n\n## 操作步骤\n\n1. 先完成最小的一步。\n2. 检查结果。\n\n> 把最容易忽略的提示写在这里。' },
