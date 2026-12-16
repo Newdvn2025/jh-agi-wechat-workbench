@@ -86,13 +86,13 @@ docker compose up -d --build
 
 | 常见服务商 | 文本 Base URL | 推荐文本模型 | 图像模型建议 |
 | --- | --- | --- | --- |
-| **DeepSeek** | `https://api.deepseek.com/v1` | `deepseek-chat` | 取消勾选复用，单独填写生图服务 |
-| **火山引擎方舟** | `https://ark.cn-beijing.volces.com/api/v3` | `doubao-seed-1-6-250615` | 复用文本凭据 / `doubao-seedream-3-0-t2i-250415` |
-| **阿里云百炼（兼容模式）** | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-max` | 复用文本凭据 / `qwen-image-plus` |
-| **腾讯云混元** | `https://api.hunyuan.cloud.tencent.com/v1` | `hunyuan-turbos-latest` | 取消勾选复用，单独填写生图服务 |
-| **Google Gemini** | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini-2.5-flash` | 复用文本凭据 / `imagen-3.0-generate-002` |
-| **OpenAI 官方** | `https://api.openai.com/v1` | `gpt-4.1-mini` | 复用文本凭据 / `gpt-image-1` |
-| **Ollama 本机模型** | `http://127.0.0.1:11434/v1` | `qwen2.5:14b` | API Key 可留空 |
+| **DeepSeek** | `https://api.deepseek.com/v1` | `deepseek-flash` / `deepseek-v4-pro` | 取消勾选复用，下拉选火山/百炼/Gemini 生图 |
+| **火山引擎方舟** | `https://ark.cn-beijing.volces.com/api/v3` | `doubao-seed-2-1-pro-260915` | 复用文本凭据 / `doubao-seedream-5-5-261028` |
+| **阿里云百炼（兼容模式）** | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen4-max` | 复用文本凭据 / `qwen-image-3.0-pro` |
+| **腾讯云混元** | `https://api.hunyuan.cloud.tencent.com/v1` | `hy4` / `hunyuan-t1` | 取消勾选复用，下拉选火山/百炼/Gemini 生图 |
+| **Google Gemini** | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini-3.5-flash` | 复用文本凭据 / `gemini-3-pro-image-preview` |
+| **OpenAI 官方** | `https://api.openai.com/v1` | `gpt-6.2-sol` | 复用文本凭据 / `gpt-image-2.6-sunburst` |
+| **Ollama 本机模型** | `http://127.0.0.1:11434/v1` | `qwen3:14b` | API Key 可留空 |
 
 也支持通过 `.env` / `.env.local` 环境变量预配置，参考 [`.env.example`](./.env.example)。
 
