@@ -45,12 +45,44 @@ const reviseQuick = [
 ];
 
 export function editableParagraphs(markdown) {
-  return String(markdown || '').replace(/\r\n?/g, '\n').split(/\n{2,}/).map((chunk, index) => {
-    const trimmed = chunk.trim();
-    const isImage = /^!\[[^\]]*\]\([^)]+\)$/.test(trimmed);
-    const isDiagram = /^```(?:mermaid|flowchart|graph|flow)\b/i.test(trimmed);
-    return { index, raw:chunk, trimmed, isImage, isDiagram };
-  }).filter(item => item.trimmed);
+  const rawChunks = String(markdown || '').replace(/\r\n?/g, '\n').split(/\n{2,}/);
+  const blocks = [];
+  let i = 0;
+  while (i < rawChunks.length) {
+    const startIndex = i;
+    let raw = rawChunks[i];
+    const trimmedStart = raw.trim();
+    const fenceMatch = trimmedStart.match(/^(`{3,}|~{3,})/);
+    if (fenceMatch) {
+      const fenceChar = fenceMatch[1][0];
+      const fenceLen = fenceMatch[1].length;
+      const closeRe = new RegExp(`^${fenceChar}{${fenceLen},}\\s*$`);
+      const hasClosingInChunk = chunk => {
+        const lines = chunk.split('\n');
+        const from = chunk === raw ? 1 : 0;
+        for (let k = from; k < lines.length; k++) {
+          if (closeRe.test(lines[k].trim())) return true;
+        }
+        return false;
+      };
+      if (!hasClosingInChunk(raw)) {
+        while (i + 1 < rawChunks.length) {
+          i += 1;
+          raw += '\n\n' + rawChunks[i];
+          if (hasClosingInChunk(rawChunks[i])) break;
+        }
+      }
+    }
+    const trimmed = raw.trim();
+    if (trimmed) {
+      const isImage = /^!\[[^\]]*\]\((?:<[^>]+>|[^)]+)\)$/.test(trimmed);
+      const isDiagram = /^```(?:mermaid|flowchart|graph|flow)\b/i.test(trimmed);
+      const isCode = !isDiagram && /^(?:`{3,}|~{3,})/.test(trimmed);
+      blocks.push({ index: startIndex, raw, trimmed, isImage, isDiagram, isCode });
+    }
+    i += 1;
+  }
+  return blocks;
 }
 
 function renderStyleDrawer({ draft, themes }) {
@@ -183,6 +215,7 @@ function renderIllustrateDrawer({ draft, customIps, selectedIpId, busy, drawerEr
         ${shots.map(shot => {
           const placed = Boolean(shot.image && draft.markdown.includes(shot.image));
           const sceneBadge = shot.sceneLabel || slotNames[shot.kind] || '插图';
+          const sceneBrief = String(shot.scene || shot.purpose || '').trim();
           return `<div class="drawer-shot-row ${placed ? 'is-placed' : ''}">
             <button type="button" class="drawer-shot-locate" data-action="ai-jump-shot" data-value="${esc(shot.id)}">
               <div class="ai-shot-thumb">${shot.image ? `<img src="${esc(shot.image)}" alt="">` : `<span>${esc(slotNames[shot.kind] || '插图')}</span>`}</div>
@@ -197,6 +230,11 @@ function renderIllustrateDrawer({ draft, customIps, selectedIpId, busy, drawerEr
                 <input type="file" class="sr-only" data-ai-shot-upload="${esc(shot.id)}" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp" ${isBusy ? 'disabled' : ''}>
               </label>
             </div>
+            ${shot.sceneType==='screenshot' ? '' : `<details class="ai-shot-prompt-details">
+              <summary>画面描述与微调</summary>
+              ${sceneBrief ? `<p class="hint">${esc(sceneBrief)}</p>` : ''}
+              <input type="text" class="ai-shot-note-input" data-ai-shot-note="${esc(shot.id)}" value="${esc(shot.userNote || '')}" placeholder="补充这一张的微调要求（选填，如：换成俯拍视角、色调更温暖）…" ${isBusy ? 'disabled' : ''}>
+            </details>`}
           </div>`;
         }).join('')}
       </div>` : `<p class="hint">${scheme ? '按段落内容匹配配图类型，生成后插入正文。' : selectedIp ? `用「${esc(selectedIp.name)}」的形象，按段落内容匹配可解释观点的画面。` : 'AI 会阅读文章结构，挑出最需要画面的段落，生成后直接插进对应位置。'}</p>`}
@@ -233,6 +271,7 @@ function renderEditDrawer({ draft, editingIndex }) {
       ${blocks.map(item => {
         if (item.isImage) return `<div class="para-protected"><span>🖼 已插入配图（自动保留位置）</span></div>`;
         if (item.isDiagram) return `<div class="para-protected"><span>📊 流程图组件（自动保留）</span></div>`;
+        if (item.isCode) return `<div class="para-protected"><span>💻 代码块组件（自动保留）</span></div>`;
         if (editingIndex === item.index) {
           return `<div class="para-card editing" data-para-card="${item.index}">
             <textarea id="para-inline-input" rows="4">${esc(item.raw)}</textarea>
@@ -441,6 +480,21 @@ export function aiCreateView({
   const isShortTopic = charLen > 0 && charLen <= 55;
   const activeWritingStyle = writingStyles.find(ws => ws.id === draft.writingStyleId);
   const effectiveIntent = intentMode || (isShortTopic ? 'expand' : (activeWritingStyle ? 'polish' : 'preserve'));
+  const hasCustomInst = Boolean(instruction.trim());
+  const submitCtaLabel = effectiveIntent === 'preserve' && !hasCustomInst
+    ? '免费智能排版'
+    : effectiveIntent === 'expand'
+      ? 'AI 按选题写全文'
+      : effectiveIntent === 'polish'
+        ? 'AI 润色并排版'
+        : 'AI 按要求排版';
+  const topicBannerHtml = draft.topicId
+    ? `<div class="composer-active-voice-note" role="note">
+        <strong>✦ 已从选题带入：</strong>
+        <span>${esc(draft.title || '选题灵感')}</span>
+        <em>（可直接修改补充，点击下方「${esc(submitCtaLabel)}」展开成稿）</em>
+      </div>`
+    : '';
   const recentDrafts = resumableDrafts.slice(0, 4);
 
   const recipeBarHtml = `<div class="composer-recipe-bar" aria-label="写作风格与栏目配方">
@@ -501,6 +555,7 @@ export function aiCreateView({
     </div>
 
     ${recipeBarHtml}
+    ${topicBannerHtml}
 
     <div class="write-paper-card">
       <label class="sr-only" for="ai-source">粘贴文案或输入选题</label>
@@ -545,7 +600,7 @@ export function aiCreateView({
 
     <div class="write-cta-wrap">
       <button type="button" class="btn primary write-main-cta" data-action="ai-submit">
-        ${icon('spark', 18)}<span>开始排版</span>
+        ${icon('spark', 18)}<span>${esc(submitCtaLabel)}</span>
       </button>
     </div>
 

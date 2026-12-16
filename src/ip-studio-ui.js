@@ -31,7 +31,6 @@ function dnaTab({ip,paletteIdeas,designPrompt,demo,profiles,busy}) {
   ${paletteIdeas.length ? `<div class="studio-palettes" aria-label="参考图配色">${paletteIdeas.map((idea,index)=>`<button type="button" data-action="ip-studio-palette" data-value="${index}" class="btn small"><i style="background:${idea.colors.color}"></i><i style="background:${idea.colors.accent}"></i>${esc(idea.name)}</button>`).join('')}</div>` : ''}
   <div class="studio-pair">${input('IP 名称','name',ip.name,{limit:40,placeholder:'例如：一名整理知识的邮差'})}
   ${input('栏目一句话介绍','bio',ip.bio,{limit:100,placeholder:'例如：每周拆解一篇公众号写作实战'})}</div>
-  ${input('一句话介绍','bio',ip.bio,{limit:100,placeholder:'让读者知道你持续分享什么'})}
   ${input('外观与识别锚点','appearance',ip.appearance,{lines:2,limit:280,placeholder:'轮廓、穿着、标志性物件，以及容易识别的颜色'})}
   ${input('必须保留的元素','anchors',ip.anchors,{limit:200,placeholder:'例如：斜挎包、圆脑袋、橘色短嘴'})}
   ${input('默认画风','style',ip.style,{limit:160,placeholder:'例如：细线条的编辑手绘，保留大面积留白'})}

@@ -73,17 +73,29 @@ export function welcomeModalBody(slideIndex = 0) {
 export function readinessCard(modelStatus, expanded = false, { isOnline = false, balance = null } = {}) {
   const aiReady = isOnline ? true : (modelStatus.textConfigured && modelStatus.imageConfigured);
   const wechatReady = Boolean(modelStatus.wechatConfigured);
+  const textByok = Boolean(modelStatus.textByok);
+  const imageByok = Boolean(modelStatus.imageByok);
+  const anyByok = textByok || imageByok;
   const pointsText = isOnline && typeof balance === 'number' ? ` · ${balance}点` : '';
+  const onlineAiCompactLabel = textByok && imageByok
+    ? '自有 API Key · 免扣点'
+    : textByok
+      ? `文本自有 Key · 生图扣点${pointsText}`
+      : imageByok
+        ? `生图自有 Key · 文本扣点${pointsText}`
+        : `托管 AI 创作${pointsText}`;
 
   if (!expanded) {
     return `<div class="ready-compact-card">
       <div class="ready-compact-tags">
         <span><i class="status-dot ok"></i>排版与流程图</span>
-        <span><i class="status-dot ${aiReady ? 'ok' : ''}"></i>${isOnline ? `托管 AI 创作${pointsText}` : `AI 写稿与配图${aiReady ? '' : ' · 待连'}`}</span>
+        <span><i class="status-dot ${aiReady ? 'ok' : ''}"></i>${isOnline ? onlineAiCompactLabel : `AI 写稿与配图${aiReady ? '' : ' · 待连'}`}</span>
         <span><i class="status-dot ${wechatReady ? 'ok' : ''}"></i>公众号草稿箱${wechatReady ? ' · 已连' : ' · 可选'}</span>
       </div>
       ${isOnline
-        ? `<a class="ready-connect-link" href="./credits" data-nav="credits">${typeof balance === 'number' && balance < 10 ? '去充值 →' : '点数与渠道 →'}</a>`
+        ? anyByok
+          ? `<a class="ready-connect-link" href="./models" data-nav="models">自有 Key / 点数 →</a>`
+          : `<a class="ready-connect-link" href="./credits" data-nav="credits">${typeof balance === 'number' && balance < 10 ? '去充值 →' : '点数与渠道 →'}</a>`
         : aiReady
           ? `<button type="button" class="text-btn" data-action="toggle-readiness">详情</button>`
           : `<button type="button" class="ready-connect-link" data-action="toggle-readiness">准备说明 →</button>`}
@@ -91,11 +103,19 @@ export function readinessCard(modelStatus, expanded = false, { isOnline = false,
   }
 
   if (isOnline) {
+    const balanceLabel = typeof balance === 'number' ? balance : '—';
+    const onlineAiDetail = textByok && imageByok
+      ? '文本与生图均已启用自有 API Key，调用免扣平台点数'
+      : textByok
+        ? `文本走自有 API Key（免扣点）；生图走平台预置模型（当前可用 ${balanceLabel} 点 · 55 点/张）`
+        : imageByok
+          ? `生图走自有 API Key（免扣点）；文本走平台预置模型（当前可用 ${balanceLabel} 点 · 5 点/次）`
+          : `当前走平台预置模型，可用 ${balanceLabel} 点（写稿 5 点/次 · 生图 55 点/张）；也可配置自有 Key 免扣点`;
     return `<section class="readiness-card" aria-label="工作区能力状态">
       <div class="readiness-head">
         <div>
           <strong>线上托管工作区 · 能力状态</strong>
-          <p>排版与流程图永久免费；平台已托管旗舰 AI 写稿与专属 IP 生图模型，无需自行填 Key。</p>
+          <p>排版与流程图永久免费；支持自有 API Key（免扣点）与平台预置模型点数双模式切换。</p>
         </div>
         <button type="button" class="text-btn" data-action="toggle-readiness">收起</button>
       </div>
@@ -107,8 +127,10 @@ export function readinessCard(modelStatus, expanded = false, { isOnline = false,
         </div>
         <div class="readiness-item">
           <i class="status-dot ok"></i>
-          <div><strong>托管 AI 写稿 / 润色 / 专属 IP 配图</strong><small>当前可用 ${typeof balance === 'number' ? balance : '—'} 点（写稿 5 点/次 · 生图 55 点/张）</small></div>
-          <a class="btn small" href="./credits" data-nav="credits">兑换点数</a>
+          <div><strong>${anyByok ? '自有 API Key / 托管 AI 创作' : '托管 AI 写稿 / 润色 / 专属 IP 配图'}</strong><small>${onlineAiDetail}</small></div>
+          ${anyByok
+            ? '<a class="btn small" href="./models" data-nav="models">管理自有 Key</a>'
+            : '<a class="btn small" href="./credits" data-nav="credits">兑换点数</a>'}
         </div>
         <div class="readiness-item">
           <i class="status-dot ${wechatReady ? 'ok' : ''}"></i>
@@ -135,14 +157,14 @@ export function readinessCard(modelStatus, expanded = false, { isOnline = false,
       </div>
       <div class="readiness-item">
         <i class="status-dot ${modelStatus.textConfigured ? 'ok' : ''}"></i>
-        <div><strong>AI 润色改稿 / 一句选题写全文</strong><small>${modelStatus.textConfigured ? '已连接 ' + esc(modelStatus.textModel || '文字模型') : '需要配置 OpenAI 兼容文本 API Key（只需一次）'}</small></div>
+        <div><strong>AI 润色改稿 / 一句选题写全文</strong><small>${modelStatus.textConfigured ? '已连接 ' + esc(modelStatus.textModel || '文字模型') : '需要配置 AI 模型 API Key（支持 DeepSeek / 火山 / 阿里云 / 腾讯云 / Gemini）'}</small></div>
         ${modelStatus.textConfigured
           ? '<span class="ready-state ok">已连接</span>'
           : '<a class="btn small" href="./models" data-nav="models">去连接</a>'}
       </div>
       <div class="readiness-item">
         <i class="status-dot ${modelStatus.imageConfigured ? 'ok' : ''}"></i>
-        <div><strong>AI 个人 IP 与章节自动配图</strong><small>${modelStatus.imageConfigured ? '生图模型已就绪，配完自动落位' : '配置图像 API 后即可一键生图落位'}</small></div>
+        <div><strong>AI 个人 IP 与章节自动配图</strong><small>${modelStatus.imageConfigured ? '生图模型已就绪，配完自动落位' : '配置生图模型 API Key 后即可一键生成并自动落位'}</small></div>
         ${modelStatus.imageConfigured
           ? '<span class="ready-state ok">已连接</span>'
           : '<a class="btn small" href="./models" data-nav="models">去连接</a>'}

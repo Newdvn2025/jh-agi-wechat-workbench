@@ -32,7 +32,13 @@ export function prepareWechatArticle(article) {
   for (const image of article.querySelectorAll('img')) {
     Object.assign(image.style,{maxWidth:'100%',boxSizing:'border-box'});
     if (image.style.display !== 'inline-block') image.style.height = 'auto';
-    if (image.naturalWidth > 0) image.setAttribute('data-w',String(image.naturalWidth));
+    if (image.naturalWidth > 0) {
+      image.setAttribute('data-w',String(image.naturalWidth));
+    } else if (typeof image.decode === 'function') {
+      image.decode().then(() => {
+        if (image.naturalWidth > 0) image.setAttribute('data-w',String(image.naturalWidth));
+      }).catch(() => {});
+    }
   }
   return article;
 }

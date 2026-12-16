@@ -32,7 +32,7 @@ function publishWorkbenchHtml({ draft, saved, inPage = false }) {
           <div class="publish-ai-assist">
             <div>
               <strong>AI 智能补齐发布物料</strong>
-              <small>按正文提炼吸引点击的标题、120 字摘要，并结合当前专属 IP 生成 2.25:1 品牌封面</small>
+              <small>按正文提炼吸引点击的标题、120 字摘要，并结合当前专属 IP 生成 2.35:1 品牌封面</small>
             </div>
             <div class="publish-ai-btns">
               <button type="button" class="btn primary small" data-publish-auto>${icon('spark', 15)}<span>一键生成标题、摘要与封面</span></button>
@@ -59,7 +59,7 @@ function publishWorkbenchHtml({ draft, saved, inPage = false }) {
 
           <div class="publish-cover-studio">
             <div class="publish-cover-head">
-              <strong>公众号宽幅封面 (2.25 : 1)</strong>
+              <strong>公众号宽幅封面 (2.35 : 1)</strong>
               <div class="publish-cover-tools">
                 <select data-publish-cover-choice aria-label="从本文图库选择封面"><option value="">从本篇已存图片选用</option></select>
                 <label class="btn small publish-upload-btn">
@@ -84,6 +84,9 @@ function publishWorkbenchHtml({ draft, saved, inPage = false }) {
           </div>
 
           <div class="pc-feedback" data-publish-status role="status"></div>
+          <div class="publish-unlock-bar" data-publish-unlock-bar hidden>
+            <button type="button" class="btn small" data-publish-unlock>我已核对草稿箱，解除锁定并重试</button>
+          </div>
           <p class="hint" data-publish-receipt hidden></p>
 
           <div class="publish-delivery-bar">
@@ -116,7 +119,7 @@ function publishWorkbenchHtml({ draft, saved, inPage = false }) {
   `;
 }
 
-async function bindPublishController(root, { source, article, draft, onSave, onClose, onPushed }) {
+async function bindPublishController(root, { source, article, draft, writingStyleDirective = '', onSave, onClose, onPushed }) {
   const find = key => root.querySelector('[data-publish-' + key + ']');
   const title = find('title');
   const author = find('author');
@@ -128,6 +131,8 @@ async function bindPublishController(root, { source, article, draft, onSave, onC
   const coverEmpty = find('cover-empty');
   const send = find('send');
   const status = find('status');
+  const unlockBar = find('unlock-bar');
+  const unlockBtn = find('unlock');
   const connTitle = root.querySelector('[data-wechat-conn-title]');
   const connection = root.querySelector('[data-wechat-connection]');
   const connBox = root.querySelector('[data-wechat-conn-box]');
@@ -204,6 +209,8 @@ async function bindPublishController(root, { source, article, draft, onSave, onC
     const receiptLine = find('receipt');
     receiptLine.hidden = !receipt?.mediaId;
     receiptLine.textContent = receipt?.mediaId ? '最近草稿 MediaID：' + receipt.mediaId : '';
+    if (unlockBar) unlockBar.hidden = !receipt?.uncertain;
+    if (unlockBtn) unlockBtn.disabled = busy;
     root.querySelectorAll('input, textarea, select, [data-publish-text], [data-publish-auto], [data-publish-image]')
       .forEach(el => { el.disabled = busy; });
     send.disabled = busy || !configured || !coverSrc || !title.value.trim() || !digest.value.trim() || Boolean(receipt?.uncertain);
@@ -284,7 +291,12 @@ async function bindPublishController(root, { source, article, draft, onSave, onC
       loading: true,
       sub: '通常需要 6–15 秒，请稍候…',
     });
-    const { publication } = await requestAI('format', { mode: 'publication', source }, { action: '提炼发布标题与摘要' });
+    const styleHint = String(writingStyleDirective || '').trim().slice(0, 600);
+    const { publication } = await requestAI('format', {
+      mode: 'publication',
+      source,
+      ...(styleHint ? { direction: styleHint } : {}),
+    }, { action: '提炼发布标题与摘要' });
     title.value = publication.title;
     digest.value = publication.digest;
     prompt.value = publication.coverPrompt;
@@ -293,8 +305,9 @@ async function bindPublishController(root, { source, article, draft, onSave, onC
 
   async function generateCover() {
     if (!prompt.value.trim()) await generateCopy();
-    const activeIp = draft.quickStyle?.ip;
-    const ipColors = draft.quickStyle?.colors;
+    const activeStyle = draft[draft.mode === 'free' ? 'freeStyle' : 'quickStyle'] || draft.quickStyle;
+    const activeIp = activeStyle?.ip;
+    const ipColors = activeStyle?.colors;
     const refSrc = activeIp?.image || activeIp?.referencePhoto || '';
     let references = [];
     if (refSrc) {
@@ -306,9 +319,9 @@ async function bindPublishController(root, { source, article, draft, onSave, onC
     }
     const ipCoverRule = activeIp?.name
       ? `采用个人 IP「${activeIp.name}」品牌封面构图：${ipColors?.color ? '以品牌主色 ' + ipColors.color + ' 与强调色 ' + (ipColors.accent || '') + ' 构建简洁高级的背景色块，' : ''}参考图同一角色（画风：${activeIp.portraitStyle || '圆润 3D'}）位于画面右侧 1/3 处做出自信思考或指点重点的半身特写，左侧与居中安全区呈现核心主题意象，严禁绘制任何文字、水印或标志。`
-      : '微信公众号文章宽幅封面，约 2.25:1。主体放在居中安全区，避免文字、商标和水印。';
+      : '微信公众号文章宽幅封面，约 2.35:1。主体放在居中安全区，避免文字、商标和水印。';
     setStatus(
-      activeIp?.name ? `正在用专属 IP「${activeIp.name}」绘制 2.25:1 品牌公众号封面…` : '正在绘制 2.25:1 宽幅封面…',
+      activeIp?.name ? `正在用专属 IP「${activeIp.name}」绘制 2.35:1 品牌公众号封面…` : '正在绘制 2.35:1 宽幅封面…',
       { loading: true, sub: '生图模型绘制约需 15–35 秒，请勿关闭页面…' },
     );
     const { image, asset, warning } = await requestAI('images', {
@@ -337,6 +350,8 @@ async function bindPublishController(root, { source, article, draft, onSave, onC
         if (/^data:image\/(?:png|jpeg);base64,/i.test(src) && src.length * 0.75 < 1_000_000) return;
         image.src = await imageDataUrl(src, { mime: 'image/png' });
       }));
+      await Promise.allSettled([...content.querySelectorAll('img')].map(image => image.decode()));
+      prepareWechatArticle(content);
       const coverData = await imageDataUrl(coverSrc, { mime: 'image/jpeg', maxWidth: 1350 });
       setStatus('正在上传图片至微信素材库并写入公众号草稿箱…', { loading: true, sub: '请等待微信公众平台接口确认' });
       const meta = snapshot();
@@ -398,6 +413,16 @@ async function bindPublishController(root, { source, article, draft, onSave, onC
     if (!response.ok) throw new Error(result.error || '公众号连接失败。');
     setStatus('✓ 公众号凭据与白名单出口 IP 已通过连通测试！');
   }, '测试公众号连通性');
+  if (unlockBtn) {
+    unlockBtn.onclick = () => {
+      if (busy) return;
+      if (receipt?.uncertain) {
+        receipt = undefined;
+        changes();
+        setStatus('✓ 已解除锁定，可重新点击下方按钮推送至公众号草稿箱。');
+      }
+    };
+  }
   send.onclick = push;
   sync();
 
@@ -435,7 +460,7 @@ async function bindPublishController(root, { source, article, draft, onSave, onC
 }
 
 /* PC 端独立一级页面渲染 (/publish) */
-export function renderPublishPage(container, { source, article, draft, onSave, onPushed }) {
+export function renderPublishPage(container, { source, article, draft, writingStyleDirective = '', onSave, onPushed }) {
   const hasText = Boolean(source.trim());
   container.innerHTML = `
     <section class="pc-page publish-page-wrap">
@@ -460,11 +485,11 @@ export function renderPublishPage(container, { source, article, draft, onSave, o
   `;
   if (!hasText) return;
   const mount = container.querySelector('#publish-page-mount');
-  void bindPublishController(mount, { source, article, draft, onSave, onPushed });
+  void bindPublishController(mount, { source, article, draft, writingStyleDirective, onSave, onPushed });
 }
 
 /* 弹窗 / 手机端高屏 Bottom Sheet 发布器 (兼容既有 openPublishDialog 调用) */
-export function openPublishDialog({ showDialog, source, article, draft, onSave, onPushed }) {
+export function openPublishDialog({ showDialog, source, article, draft, writingStyleDirective = '', onSave, onPushed }) {
   showDialog(
     '发布与推送 · 公众号草稿箱',
     publishWorkbenchHtml({ draft, saved: draft.publication || {}, inPage: false }),
@@ -475,6 +500,7 @@ export function openPublishDialog({ showDialog, source, article, draft, onSave, 
     source,
     article,
     draft,
+    writingStyleDirective,
     onSave,
     onPushed,
     onClose: () => { if (dialogEl?.open) dialogEl.close(); },

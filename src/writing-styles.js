@@ -138,7 +138,9 @@ export function buildWritingStyleDirective(style) {
   const core = String(style.stylePrompt || '').trim();
   const lines = [
     `【指定写作风格档案：「${(style.name || '专属文风').trim()}」】`,
+    style.domainNote ? `- 领域语境与读者：${style.domainNote.trim()}` : '',
     style.tagline ? `- 灵魂气质：${style.tagline.trim()}` : '',
+    style.voiceSummary ? `- 文风画像：${style.voiceSummary.trim()}` : '',
     style.openingPattern ? `- 开篇铁律：${style.openingPattern.trim()}` : '',
     style.pacing ? `- 句段节奏：${style.pacing.trim()}` : '',
     style.reasoningPattern ? `- 说理方式：${style.reasoningPattern.trim()}` : '',

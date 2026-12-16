@@ -100,7 +100,6 @@ function readRoute() {
   const matched = allViews.find(item => item.url === seg);
   if (!matched) return 'ai';
   if (matched.id === 'credits' && !isOnline) return 'models';
-  if (matched.id === 'models' && isOnline) return 'credits';
   return matched.id;
 }
 let view = readRoute();
@@ -182,7 +181,6 @@ function navigate(next, push = true) {
   persistence.flush();
   let resolved = next;
   if (resolved === 'credits' && !isOnline) resolved = 'models';
-  if (resolved === 'models' && isOnline) resolved = 'credits';
   if (resolved !== view) {
     mobile = resolved === 'free' ? 'preview' : 'edit';
     aiDrawerExpanded = false;
@@ -308,9 +306,11 @@ function render() {
   }
   if (view === 'publish') {
     const mode = activeEditorMode();
+    const activeWs = (state.writingStyles || []).find(ws => ws.id === draft.writingStyleId);
     renderPublishPage(workspace, {
       source: draftContent(draft, mode),
       draft,
+      writingStyleDirective: activeWs ? buildWritingStyleDirective(activeWs).slice(0, 600) : '',
       article: () => renderArticle(mode === 'free' ? draft.blocks : [draft.markdown], draft[mode + 'Style']),
       onSave: publication => {
         draft.publication = publication;
@@ -370,7 +370,7 @@ function render() {
     return;
   }
   if (view === 'models') {
-    renderModelsPage(workspace, { onUpdated: () => refreshModelStatus() });
+    renderModelsPage(workspace, { isOnline, onUpdated: () => refreshModelStatus() });
     return;
   }
   if (view === 'wechat') {
@@ -729,22 +729,23 @@ function fileTitle() {
   return active().title.replace(/[\\/:*?"<>|]/g,'-').slice(0,90) || '公众号文章';
 }
 async function copyArticle() {
-  if (articleIsEmpty()) { notify('先添加文章内容'); return; }
+  if (articleIsEmpty()) { notify('先添加文章内容'); return false; }
   const source = article();
   const text = view==='free' ? active().blocks.map(b=>b.markdown).join('\n\n') : active().markdown;
   if (navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
     try {
       const html = inlineLocalImages(source).then(async ()=>{
-        await Promise.allSettled([...source.querySelectorAll('img[src^="data:"]')].map(image=>image.decode()));
+        await Promise.allSettled([...source.querySelectorAll('img')].map(image=>image.decode()));
         prepareWechatArticle(source);
         return new Blob([source.outerHTML],{type:'text/html'});
       });
       await navigator.clipboard.write([new ClipboardItem({ 'text/html':html, 'text/plain':new Blob([text],{type:'text/plain'}) })]);
       notify('已复制富文本，可直接粘贴到公众号');
-      return;
+      return true;
     } catch { /* Try selection-based rich text copy when permission is denied. */ }
   }
   await inlineLocalImages(source);
+  await Promise.allSettled([...source.querySelectorAll('img')].map(image=>image.decode()));
   prepareWechatArticle(source);
   const frame = document.createElement('div');
   Object.assign(frame.style,{position:'fixed',left:'-10000px',top:'0',width:'430px'});
@@ -758,8 +759,12 @@ async function copyArticle() {
   let copied;
   try { copied = document.execCommand('copy'); }
   finally { selection.removeAllRanges(); frame.remove(); }
-  if (copied) notify('已复制富文本，可粘贴到公众号');
-  else notify('浏览器未授权剪贴板，请导出 HTML。');
+  if (copied) {
+    notify('已复制富文本，可粘贴到公众号');
+    return true;
+  }
+  notify('浏览器未授权剪贴板，请导出 HTML。');
+  return false;
 }
 async function exportAs(type) {
   if (articleIsEmpty()) { notify('先添加文章内容'); return; }
@@ -891,13 +896,19 @@ function applyColumn(id, targetDraft = active(), silent = false) {
     const template=allTemplates().find(item=>item.id===column.themeId);
     for (const key of ['quickStyle','freeStyle']) {
       if (template) draft[key]=applyThemeToStyle(draft[key],template.style);
-      if (column.ending) draft[key]={...draft[key],ending:column.ending,
-        ...(draft[key].ip ? {ip:{...draft[key].ip,cta:column.ending,footerLayout:'follow'}} : {})};
+      if (column.ending) {
+        const existingLayout = draft[key].ip?.footerLayout;
+        const nextLayout = existingLayout && existingLayout !== 'none' ? existingLayout : 'follow';
+        draft[key]={...draft[key],ending:column.ending,
+          ...(draft[key].ip ? {ip:{...draft[key].ip,cta:column.ending,footerLayout:nextLayout}} : {})};
+      }
     }
     if (reusableIps().some(item=>item.id===column.ipId)) {
       selectDraftIp(column.ipId,draft);
       if (column.ending) for (const key of ['quickStyle','freeStyle']) {
-        Object.assign(draft[key].ip,{cta:column.ending,footerLayout:'follow'});
+        const existingLayout = draft[key].ip?.footerLayout;
+        const nextLayout = existingLayout && existingLayout !== 'none' ? existingLayout : 'follow';
+        Object.assign(draft[key].ip,{cta:column.ending,footerLayout:nextLayout});
       }
     }
   }
@@ -1265,8 +1276,10 @@ function openDraftPublish(draft=active(),mode=activeEditorMode()) {
   if (!source.trim()) {notify('请先添加文章正文'); return;}
   draft.flowStep='publish';
   persist();
+  const activeWs = (state.writingStyles || []).find(ws => ws.id === draft.writingStyleId);
   openPublishDialog({
     showDialog,button,source,draft,
+    writingStyleDirective: activeWs ? buildWritingStyleDirective(activeWs).slice(0, 600) : '',
     article:()=>renderArticle(mode==='free'?draft.blocks:[draft.markdown],draft[mode+'Style']),
     onSave:publication=>{
       const previous=articleStage(draft);
@@ -2412,7 +2425,9 @@ async function refreshModelStatus() {
     const next = {
       textConfigured: isOnline ? true : Boolean(textRes.configured),
       textModel: textRes.model || '',
+      textByok: Boolean(textRes.byokActive),
       imageConfigured: isOnline ? true : Boolean(imgRes.configured),
+      imageByok: Boolean(imgRes.byokActive),
       wechatConfigured: Boolean(wxRes.configured),
     };
     const changed = JSON.stringify(next) !== JSON.stringify(modelStatus);
@@ -2534,13 +2549,19 @@ async function submitAiCreate({ forceLocal = false } = {}) {
 
   let targetDraft = draft0;
   const hasFixedPictures = targetDraft.illustrationPlan?.shots?.some(s => s.image && targetDraft.markdown.includes(s.image));
-  const isDifferentArticle = targetDraft.markdown.trim() && targetDraft.markdown !== demo &&
-    targetDraft.aiSource && targetDraft.aiSource.trim() !== source && source !== targetDraft.markdown.trim() && hasFixedPictures;
+  const prevNorm = (targetDraft.aiSource || targetDraft.markdown || '').replace(/\s+/g, '');
+  const nextNorm = source.replace(/\s+/g, '');
+  const prefix = nextNorm.slice(0, 12);
+  const prevPrefix = prevNorm.slice(0, 12);
+  const isSignificantlyDifferent = Boolean(prevNorm && nextNorm && prevNorm !== nextNorm) &&
+    (hasFixedPictures || (!prevNorm.includes(prefix) && !nextNorm.includes(prevPrefix)));
+  const isDifferentArticle = Boolean(targetDraft.markdown.trim() && targetDraft.markdown !== demo && source !== targetDraft.markdown.trim() && isSignificantlyDifferent);
   if (isDifferentArticle) {
     const fresh = createDraft('新文章', '', [], applyThemeToStyle(targetDraft.quickStyle, targetDraft.quickStyle));
     fresh.selectedIpId = draftSelectedIpId(targetDraft);
     fresh.columnId = targetDraft.columnId;
     fresh.columnInstruction = targetDraft.columnInstruction;
+    fresh.writingStyleId = targetDraft.writingStyleId || '';
     state.drafts.unshift(fresh);
     state.active = fresh.id;
     targetDraft = fresh;
@@ -2550,7 +2571,7 @@ async function submitAiCreate({ forceLocal = false } = {}) {
   targetDraft.updatedAt = Date.now();
   targetDraft.aiInstruction = customInst;
   targetDraft.aiIntent = intent;
-  const useRemote = !forceLocal && modelStatus.textConfigured;
+  const useRemote = !forceLocal && modelStatus.textConfigured && (intent !== 'preserve' || Boolean(customInst));
   aiBusy = { kind:'format', message:'正在为你排好这篇文章…' };
   aiDrawer = '';
   aiStep = 'generating';
@@ -3137,7 +3158,8 @@ const actions = {
     notify('已撤回上一次调整');
   },
   'ai-copy-with-guide':async()=>{
-    await copyArticle();
+    const copied = await copyArticle();
+    if (!copied) return;
     clearTimeout(toastTimer);
     toast.classList.remove('show');
     copiedGuide = true;
@@ -3390,17 +3412,32 @@ const actions = {
       const pendingShots = drawableShots.filter(s => !s.image);
       const targets = pendingShots.length ? pendingShots : drawableShots;
       let done = 0;
+      let failed = 0;
+      let lastError = null;
       for (const [idx, shot] of targets.entries()) {
         aiBusy = { kind:'all', shotId:shot.id, message:`正在绘制第 ${idx + 1}/${targets.length} 张配图并落入「${shot.heading}」…` };
         render();
-        const ok = await generateOneDraftShot(shot.id, draft);
-        if (!ok) break;
-        done++;
-        lastPlacedId = shot.id;
+        try {
+          const ok = await generateOneDraftShot(shot.id, draft);
+          if (ok) {
+            done++;
+            lastPlacedId = shot.id;
+          } else {
+            failed++;
+          }
+        } catch (shotErr) {
+          failed++;
+          lastError = shotErr;
+        }
       }
-      if (done) {
+      if (done && !failed) {
         aiDrawer = '';
         notify(`✓ 已完成 ${done} 张配图，并自动落入正文对应位置`);
+      } else if (done && failed) {
+        if (lastError) aiDrawerError = normalizeAiError(lastError, { action:`批量配图（成功 ${done} 张，失败 ${failed} 张）` });
+        notify(`已完成 ${done} 张配图，另有 ${failed} 张失败，可在列表中单独重试`);
+      } else if (failed && lastError) {
+        aiDrawerError = normalizeAiError(lastError, { action:'批量生成文章配图' });
       }
     } catch (error) {
       aiDrawerError = normalizeAiError(error, { action:'批量生成文章配图' });

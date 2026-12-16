@@ -103,6 +103,29 @@ export function renderDiagnosticErrorCard(errorOrDiag, { compact = false, action
     diag.requestId ? `单号 ${diag.requestId.slice(0, 8)}` : '',
   ].filter(Boolean);
 
+  const codeLower = String(diag.code || '').toLowerCase();
+  const msgText = `${diag.message || ''} ${diag.rawMessage || ''}`;
+  const isInsufficientCredits =
+    diag.status === 402 ||
+    codeLower === 'insufficient_credits' ||
+    /点数不足|余额不足/i.test(msgText);
+  const isAuthOrByokError =
+    !isInsufficientCredits && (
+      diag.status === 401 ||
+      diag.status === 403 ||
+      diag.status === 422 ||
+      diag.upstreamStatus === 401 ||
+      diag.upstreamStatus === 403 ||
+      /byok|api[_ -]?key|auth|unauthor|invalid_api_key|decrypt/i.test(`${codeLower} ${msgText}`)
+    );
+
+  const recoveryActions = isInsufficientCredits
+    ? `<a class="btn small primary" href="./credits" data-nav="credits">去兑换点数</a>
+      <a class="btn small" href="./models" data-nav="models">配自有 API Key（免扣点）</a>`
+    : isAuthOrByokError
+      ? `<a class="btn small primary" href="./models" data-nav="models">检查 API Key 配置</a>`
+      : '';
+
   return `<div class="ai-diag-card ${compact ? 'is-compact' : ''}" role="alert">
     <div class="ai-diag-main">
       <div class="ai-diag-title-row">
@@ -116,6 +139,7 @@ export function renderDiagnosticErrorCard(errorOrDiag, { compact = false, action
       </details>
     </div>
     <div class="ai-diag-actions">
+      ${recoveryActions}
       <button type="button" class="btn small ai-copy-diag-btn" data-copy-diag="${esc(diag.reportText)}">
         复制报错信息发给客服
       </button>
