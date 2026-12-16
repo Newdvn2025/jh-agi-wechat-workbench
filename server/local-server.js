@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { assetStore } from './assets.js';
 import { formatEndpoint, json } from './format.js';
 import { imageEndpoint } from './image.js';
@@ -111,7 +112,7 @@ export function createLocalServer({ root = process.cwd(), env = process.env } = 
   });
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.url).pathname)) {
+if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
   loadDotEnv(process.cwd());
   const host = process.env.HOST || '127.0.0.1';
   const port = Number(process.env.PORT || 3000);

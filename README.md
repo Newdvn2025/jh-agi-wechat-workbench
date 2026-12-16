@@ -37,7 +37,7 @@
 | **3 步可交付个人 IP 工作台** | 上传照片或描述虚拟形象 → 选择画风与品牌四色卡 → 自动生成高清「个人 IP 数字资产全景卡」；文章选定 IP 后自动联动品牌色、开篇名片、文末星标卡、正文双模式插图与 2.35:1 封面 |
 | **快速排版 + 自由组件排版** | 20+ 套排版主题、6 种纸张纹理、暗黑模式预览、Mermaid 流程图自动转高清 PNG、10 类元素 53 种组件变体自由拖拽微调 |
 | **发布流水线 & 草稿箱直推** | AI 一键生成标题 / 摘要 / 2.35:1 封面；支持富文本一键复制到公众号后台、HTML / Markdown / 长图 PNG 导出，以及绑定公众号 AppID/AppSecret 直推草稿箱 |
-| **通用 OpenAI 兼容 API（BYOK）** | 文本（`/v1/chat/completions`）与图像（`/v1/images/generations` & `/images/edits`）独立配置或复用，内置 OpenAI、DeepSeek、硅基流动、阿里云百炼、OpenRouter、Ollama 快捷模板，支持一键测试连通性 |
+| **通用 OpenAI 兼容 API（BYOK）** | 文本（`/v1/chat/completions`）与图像（`/v1/images/generations` & `/images/edits`）独立配置或复用，内置 DeepSeek、火山引擎方舟、阿里云百炼、腾讯云混元、Google Gemini、OpenAI、Ollama 快捷模板，支持一键测试连通性 |
 
 ---
 
@@ -86,11 +86,12 @@ docker compose up -d --build
 
 | 常见服务商 | 文本 Base URL | 推荐文本模型 | 图像模型建议 |
 | --- | --- | --- | --- |
-| **OpenAI 官方** | `https://api.openai.com/v1` | `gpt-4.1-mini` | 复用文本凭据 / `gpt-image-1` |
 | **DeepSeek** | `https://api.deepseek.com/v1` | `deepseek-chat` | 取消勾选复用，单独填写生图服务 |
-| **硅基流动 SiliconFlow** | `https://api.siliconflow.cn/v1` | `Qwen/Qwen2.5-72B-Instruct` | 复用文本凭据 / `Kwai-Kolors/Kolors` |
+| **火山引擎方舟** | `https://ark.cn-beijing.volces.com/api/v3` | `doubao-seed-1-6-250615` | 复用文本凭据 / `doubao-seedream-3-0-t2i-250415` |
 | **阿里云百炼（兼容模式）** | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-max` | 复用文本凭据 / `qwen-image-plus` |
-| **OpenRouter** | `https://openrouter.ai/api/v1` | `openai/gpt-4.1-mini` | 单独填写生图服务 |
+| **腾讯云混元** | `https://api.hunyuan.cloud.tencent.com/v1` | `hunyuan-turbos-latest` | 取消勾选复用，单独填写生图服务 |
+| **Google Gemini** | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini-2.5-flash` | 复用文本凭据 / `imagen-3.0-generate-002` |
+| **OpenAI 官方** | `https://api.openai.com/v1` | `gpt-4.1-mini` | 复用文本凭据 / `gpt-image-1` |
 | **Ollama 本机模型** | `http://127.0.0.1:11434/v1` | `qwen2.5:14b` | API Key 可留空 |
 
 也支持通过 `.env` / `.env.local` 环境变量预配置，参考 [`.env.example`](./.env.example)。
