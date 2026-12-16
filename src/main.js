@@ -1,6 +1,7 @@
-import { openPublishDialog } from './publish-flow.js';
+import { createWorkspaceSync } from './workspace-sync.js';
+import { openPublishDialog, renderPublishPage } from './publish-page.js';
 import { openFooterSettings } from './footer-settings.js';
-import { generateIllustration, imageDataUrl, listAssets, storeAsset } from './assets.js';
+import { generateIllustration, imageDataUrl, listAssets, persistImageUrl, storeAsset } from './assets.js';
 import { paperSurface } from './paper.js';
 import { openSettings } from './settings.js';
 import './styles.css';
@@ -8,22 +9,30 @@ import './gallery.css';
 import './studio.css';
 import './ai-create.css';
 import './ip-card.css';
-import { aiCreateView, editableParagraphs } from './ai-create.js';
-import { IP_STYLES, avatarBackgroundPrompt, buildIpPaletteChoices, derivePersonalDna, exportIpPanoramaPng, renderIpPanoramaHtml, renderIpPlacementOptions, selectedAvatarReference, styleMetaFor } from './ip-card.js';
+import './footer-settings.css';
+import './design-system.css';
+import { installDiagnosticCopyHandler, normalizeAiError } from './ai-diagnostics.js';
+import { aiCreateView, editableParagraphs, renderAiDrawerLayer } from './ai-create.js';
+import { IP_STYLES, avatarBackgroundPrompt, buildIpPaletteChoices, deriveCustomBrandColors, derivePersonalDna, exportIpPanoramaPng, renderIpPanoramaHtml, renderIpPlacementOptions, selectedAvatarReference, styleMetaFor } from './ip-card.js';
 import { ipFooters, ipHeaders, ipWithFooterLayout, isIpStarFooter } from './ip-placements.js';
 import { generateStarPoster } from './ip-star-poster.js';
-import { articleStage, articlesPage, backToMe, ipHubPage, myPage, welcomeModalBody } from './mobile-hub.js';
+import { articleStage, articlesPage, ipHubPage, renderArticlesResults, welcomeModalBody } from './mobile-hub.js';
+import { buildWritingStyleDirective, openWritingStyleBuilder, styleAndColumnsPage } from './writing-styles.js';
+import { allViews, ensureShell, updateShell } from './app-shell.js';
+import { createPersistence, createRafScheduler, fetchAccountOverview } from './workspace-store.js';
+import { renderAccountCenterPage, renderCreditsPage, renderMobileMeHub, renderModelsPage, renderWechatPage } from './personal-pages.js';
+import { attachSheetGestures } from './sheet-gesture.js';
+import { parseTopic, renderTopicsResults, topicsPage, topicSource } from './topics.js';
 import { localFormat } from './format-preserve.js';
 import { prepareWechatArticle } from './wechat-article.js';
 import { wechatDarkFrame } from './wechat-preview.js';
-import { characterStyle, colorRoles, colorsFor, contrast, extractIp, paletteIdeas } from './appearance.js';
+import { characterStyle, colorsFor, contrast, extractIp, paletteIdeas } from './appearance.js';
 import { labBody } from './style-ui.js';
 import { openFormatDialog, requestAI } from './format-ui.js';
 import { illustrationOffset } from './ip-prompts.js';
 import { articleIllustrationPatterns, articleIllustrationReferences, articleIllustrationRules, confirmedIllustrationScheme, illustrationBoardPrompt, illustrationPatterns, illustrationStyles, illustrationStylePrompt } from './ip-illustration-scheme.js';
 import { avatarGridCell, avatarGridPrompt, avatarStyleCount, avatarStyleSheet, avatarStyles, finalAvatarPrompt, squareAvatarImage } from './ip-avatar-styles.js';
 import { ipAssetKinds, ipAssetPrompt, ipAssetStatuses, normalizeIpAssetProject } from './ip-asset-workbench.js';
-import { downloadIpAssetOverview, downloadIpAssetPack } from './ip-asset-export.js';
 import { ipProfileBody, ipStudioBody } from './ip-studio-ui.js';
 import { articleKey, demoIp, ipTutorial, originalStudioSlots, fitStudioImage, generateStudioShots, ipDesignPrompt, ipIdentityPrompt, promptPacket, studioLayout, studioPreview } from './ip-studio.js';
 import { aiSampleSource, characters, compositions, defaults, demo, demoCharacter, materials, styleSample, themes } from './catalog.js';
@@ -32,14 +41,40 @@ import {
   readImage, renderArticle, resolveArticleDiagrams, safeUrl, styleFor, toBlocks,
 } from './document.js';
 import {
-  button, empty, freeView, icon, ipPage, materialCard,
-  quickView, shell, styleControls, templatePage, templateTile, views,
+  button, empty, freeView, icon, materialCard,
+  quickView, styleControls, templatePage, templateTile,
 } from './ui.js';
 
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
 const toast = document.querySelector('#toast');
-const storageKey = 'paperroom.workspace.v2.local';
+const workspaceId = document.querySelector('meta[name="paperroom-workspace"]')?.content;
+const isOnline = Boolean(workspaceId);
+const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+if (!workspaceId && !isLocal) {
+  app.textContent = '工作区加载失败，请重新打开工作台。';
+  throw new Error('Missing account workspace');
+}
+const priorStorageKey = 'paperroom.workspace.v2.' + (workspaceId || 'local');
+const storageKey = workspaceId ? 'paperroom.workspace.v3.' + workspaceId : priorStorageKey;
+
+if (workspaceId) {
+  const checkWorkspace = async () => {
+    try {
+      const response = await fetch('/api/auth/email', { signal:AbortSignal.timeout(5000) });
+      if (response.ok && (await response.json()).workspaceId !== workspaceId) {
+        app.replaceChildren();
+        location.replace('/account/');
+      }
+    } catch { /* A temporary connection failure does not replace the open workspace. */ }
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void checkWorkspace();
+  });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) void checkWorkspace();
+  });
+}
 const builtins = [
   ...[...themes].sort((a,b)=>Number(Boolean(b.featured))-Number(Boolean(a.featured)))
     .map(item => ({ ...item, kind:'quick', style:styleFor(item) })),
@@ -52,44 +87,82 @@ const createDraft = (title, markdown = '', blocks = [], style = defaults) => ({
   id:crypto.randomUUID(), title, markdown, blocks, quickStyle:structuredClone(style), freeStyle:structuredClone(style), mode:'ai',
 });
 
-function loadWorkspace() {
-  const first = createDraft('未命名文章');
-  const initial = { drafts:[first], active:first.id, templates:[], favorites:[], recent:[], ipFavorites:[], plans:[], customIps:[], topics:[], columns:[] };
-  try {
-    const entry = JSON.parse(localStorage.getItem(storageKey));
-    if (entry?.drafts?.some(d => d.id===entry.active)) return { ...initial, ...entry };
-  } catch { /* Start with an empty workspace when local data is unavailable. */ }
-  return initial;
-}
-
-let state = loadWorkspace();
-const active = () => state.drafts.find(d => d.id===state.active);
+const persistence = createPersistence({ storageKey, priorStorageKey, workspaceId, createDraft });
+let state = persistence.load();
+state.writingStyles = Array.isArray(state.writingStyles) ? state.writingStyles : [];
+const active = () => state.drafts.find(d => d.id===state.active) || state.drafts[0];
 const allTemplates = () => [...state.templates, ...builtins];
 const currentStyle = () => view === 'free' ? active().freeStyle : active().quickStyle;
 function readRoute() {
   const seg = location.pathname.split('/').filter(Boolean).at(-1) || '';
   if (!seg) return 'topics';
   if (seg === 'create') return 'ai';
-  if (seg === 'editor' && window.innerWidth <= 768 && !new URLSearchParams(location.search).has('manual')) return 'ai';
-  return views.find(item => item.url === seg)?.id || 'ai';
+  const matched = allViews.find(item => item.url === seg);
+  if (!matched) return 'ai';
+  if (matched.id === 'credits' && !isOnline) return 'models';
+  if (matched.id === 'models' && isOnline) return 'credits';
+  return matched.id;
 }
 let view = readRoute();
 let device = 'mobile', sync = true, mobile = view === 'free' ? 'preview' : 'edit';
 let aiStep = active().markdown && active().markdown !== demo ? 'preview' : 'write';
 let aiBusy = null;
 let aiDrawer = '';
-let genStage = 0, genError = '', genTimer = null;
+let aiDrawerExpanded = false;
+let genStage = 0, genError = '', genErrorDiag = null, aiDrawerError = null, genTimer = null;
 let readinessExpanded = false;
-let topicTab = 'pending', articleFilter = 'all';
+let topicTab = 'pending', topicQuery = '';
+let articleFilter = 'all', articleQuery = '', articleSort = 'recent', justPushedDraftId = '';
+let reviseCategory = 'voice', reviseDraftText = '';
 let editingParaIndex = -1;
 let copiedGuide = false;
 let welcomeSlide = 0;
-let modelStatus = { textConfigured:false, textModel:'', imageConfigured:false, wechatConfigured:false };
+let modelStatus = { textConfigured:isOnline, textModel:'', imageConfigured:isOnline, wechatConfigured:false };
+let accountOverview = { online:isOnline, email:'', isAdmin:false, balance:null, totalRecharged:0, totalSpent:0, ledger:[] };
 let selected = null, dragId = null;
 let undo = [], redo = [], hasStorage = true, toastTimer;
 let materialFilter = { search:'', category:'全部', materialTab:'素材库' };
 let templateFilter = { query:'', purpose:'', type:'all', order:'featured' };
 let lab, studio, libraryAssets=[];
+let cloudSync;
+let cloudMessage = '';
+let cloudConflict = false;
+
+function workspaceCounts() {
+  return {
+    drafts: state.drafts.length,
+    topics: state.topics.length,
+    ips: state.customIps.length,
+    columns: state.columns.length,
+    writingStyles: (state.writingStyles || []).length,
+  };
+}
+
+function refreshShellOnly() {
+  ensureShell(app, { isOnline });
+  updateShell({
+    view,
+    draftTitle: active()?.title || '未命名文章',
+    openMobile: mobile,
+    aiStep,
+    isOnline,
+    hasStorage,
+    cloudMessage,
+    cloudConflict,
+    account: accountOverview,
+    modelStatus,
+    counts: workspaceCounts(),
+  });
+}
+
+persistence.onStatus(ok => {
+  hasStorage = ok;
+  refreshShellOnly();
+});
+
+function showCloudStatus() {
+  refreshShellOnly();
+}
 
 function notify(message) {
   clearTimeout(toastTimer);
@@ -97,27 +170,28 @@ function notify(message) {
   toast.classList.add('show');
   toastTimer = setTimeout(() => toast.classList.remove('show'), 3600);
 }
-function updateSaveStatus() {
-  const status = document.querySelector('#save-status');
-  if (status) {
-    status.innerHTML = '<i></i>' + (hasStorage ? '已保存' : '本地保存失败');
-    status.classList.toggle('failed', !hasStorage);
-  }
+function saveLocal({ immediate = false } = {}) {
+  hasStorage = persistence.scheduleSave(state, { immediate });
+  if (immediate) refreshShellOnly();
 }
-function persist() {
-  try {
-    localStorage.setItem(storageKey, JSON.stringify(state));
-    hasStorage = true;
-  } catch {
-    hasStorage = false;
-  }
-  updateSaveStatus();
+function persist({ immediate = false } = {}) {
+  cloudSync?.changed();
+  saveLocal({ immediate });
 }
 function navigate(next, push = true) {
-  if (next !== view) mobile = next === 'free' ? 'preview' : 'edit';
-  view = next;
+  persistence.flush();
+  let resolved = next;
+  if (resolved === 'credits' && !isOnline) resolved = 'models';
+  if (resolved === 'models' && isOnline) resolved = 'credits';
+  if (resolved !== view) {
+    mobile = resolved === 'free' ? 'preview' : 'edit';
+    aiDrawerExpanded = false;
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+  }
+  view = resolved;
   if (push) {
-    const url = new URL('./' + views.find(item=>item.id===view).url, location.href);
+    const viewDef = allViews.find(item => item.id === view) || allViews[1];
+    const url = new URL('./' + viewDef.url, location.href);
     if (url.pathname !== location.pathname) history.pushState({ view }, '', url);
   }
   if (view==='ai' || view==='quick' || view==='free') active().mode = view;
@@ -132,36 +206,141 @@ function draftSelectedIpId(draft = active()) {
 }
 const reusableIps = () => state.customIps;
 
+function updateAccountSummary(patch) {
+  accountOverview = { ...accountOverview, ...patch };
+  refreshShellOnly();
+}
+
+function tagEditablePreviewParagraphs(previewRoot, markdown) {
+  const section = previewRoot.querySelector('section');
+  if (!section || !markdown.trim()) return;
+  const blocks = editableParagraphs(markdown).filter(item => !item.isImage && !item.isDiagram);
+  if (!blocks.length) return;
+  const candidates = [...section.children].filter(el => {
+    const tag = el.tagName;
+    if (!['H1', 'H2', 'H3', 'H4', 'P', 'BLOCKQUOTE', 'UL', 'OL'].includes(tag)) return false;
+    if (el.querySelector('img, svg') && !el.textContent.trim()) return false;
+    return Boolean(el.textContent.trim());
+  });
+  let cursor = 0;
+  for (const el of candidates) {
+    const domText = el.textContent.replace(/\s+/g, '').slice(0, 24);
+    if (!domText) continue;
+    for (let i = cursor; i < blocks.length; i++) {
+      const cleanChunk = blocks[i].trimmed.replace(/^[#>*\-\d.\s`~_\[\]()]+/gm, '').replace(/\s+/g, '');
+      if (cleanChunk && (cleanChunk.includes(domText.slice(0, 10)) || domText.includes(cleanChunk.slice(0, 10)))) {
+        el.dataset.paraIdx = String(blocks[i].index);
+        el.title = '轻触直接修改这一段';
+        if (editingParaIndex === blocks[i].index && aiDrawer === 'edit') {
+          el.classList.add('is-editing-target');
+        }
+        cursor = i + 1;
+        break;
+      }
+    }
+  }
+}
+
+function updateAiDrawerOnly() {
+  const slot = document.querySelector('#ai-drawer-slot');
+  const dock = document.querySelector('#ai-result-dock');
+  if (!slot || !dock) {
+    render();
+    return;
+  }
+  const draft = active();
+  slot.innerHTML = renderAiDrawerLayer({
+    draft,
+    activeDrawer: aiDrawer,
+    themes: allTemplates().filter(t => t.kind === 'quick'),
+    customIps: reusableIps(),
+    selectedIpId: draftSelectedIpId(draft),
+    writingStyles: state.writingStyles || [],
+    reviseCategory,
+    reviseDraftText,
+    busy: aiBusy,
+    drawerError: aiDrawerError,
+    editingParaIndex,
+    copiedGuide,
+    expanded: aiDrawerExpanded,
+  });
+  dock.querySelectorAll('.dock-tool').forEach(btn => {
+    btn.classList.toggle('on', btn.dataset.value === aiDrawer);
+  });
+  const shots = draft.illustrationPlan?.shots || [];
+  const insertedCount = shots.filter(s => s.image && draft.markdown.includes(s.image)).length;
+  const illLabel = dock.querySelector('[data-dock-illustrate-label]');
+  if (illLabel) illLabel.textContent = `配图${insertedCount ? `(${insertedCount})` : ''}`;
+  document.querySelectorAll('#ai-preview [data-para-idx]').forEach(el => {
+    el.classList.toggle('is-editing-target', aiDrawer === 'edit' && Number(el.dataset.paraIdx) === editingParaIndex);
+  });
+}
+
 function render() {
   const draft = active();
   const scrollPos = document.querySelector('#ai-preview-scroll')?.scrollTop || 0;
-  app.innerHTML = shell(view, draft.title, mobile, { aiStep });
-  updateSaveStatus();
+  refreshShellOnly();
   const workspace = document.querySelector('#workspace-content');
+  if (!workspace) return;
+
   if (view === 'ai') {
     const source = draft.aiSource !== undefined ? draft.aiSource : (draft.markdown === demo ? '' : draft.markdown);
     const instruction = draft.aiInstruction || '';
     workspace.innerHTML = aiCreateView({
       draft, step:aiStep, source, instruction, intentMode:draft.aiIntent || '',
-      busy:aiBusy, genStage, genError, modelStatus, readinessExpanded,
+      busy:aiBusy, genStage, genError, genErrorDiag, drawerError:aiDrawerError, modelStatus, readinessExpanded,
+      isOnline, accountBalance:accountOverview.balance,
       themes:allTemplates().filter(t => t.kind === 'quick'),
       customIps:reusableIps(), selectedIpId:draftSelectedIpId(draft),
-      activeDrawer:aiDrawer, editingParaIndex, copiedGuide, allDrafts:state.drafts,
-      columns:state.columns,
+      activeDrawer:aiDrawer, drawerExpanded:aiDrawerExpanded, editingParaIndex, copiedGuide, allDrafts:state.drafts,
+      columns:state.columns, writingStyles:state.writingStyles || [], reviseCategory, reviseDraftText,
       resumableDrafts:state.drafts.filter(item=>item.aiSource?.trim() || (item.markdown!==demo && item.markdown.trim()))
         .sort((a,b)=>(b.updatedAt || 0)-(a.updatedAt || 0)),
     });
     updateAiPreview(scrollPos);
+    return;
   }
-  if (view === 'articles') workspace.innerHTML = articlesPage(state.drafts,state.active,allTemplates(),articleFilter);
-  if (view === 'me') workspace.innerHTML = myPage();
-  if (view === 'topics') workspace.innerHTML = topicsPage({topics:state.topics,pending:pendingTopics(),drafts:state.drafts,tab:topicTab});
-  if (view === 'columns') workspace.innerHTML = columnsPage();
+  if (view === 'articles') {
+    workspace.innerHTML = articlesPage(state.drafts, state.active, allTemplates(), articleFilter, {
+      query: articleQuery, sort: articleSort, justPushedId: justPushedDraftId,
+    });
+    return;
+  }
+  if (view === 'publish') {
+    const mode = activeEditorMode();
+    renderPublishPage(workspace, {
+      source: draftContent(draft, mode),
+      draft,
+      article: () => renderArticle(mode === 'free' ? draft.blocks : [draft.markdown], draft[mode + 'Style']),
+      onSave: publication => {
+        draft.publication = publication;
+        persist();
+      },
+      onPushed: () => handleDraftPushed(draft),
+    });
+    return;
+  }
+  if (view === 'topics') {
+    workspace.innerHTML = topicsPage({ topics: state.topics, drafts: state.drafts, columns: state.columns, tab: topicTab, query: topicQuery });
+    return;
+  }
+  if (view === 'columns') {
+    workspace.innerHTML = styleAndColumnsPage({
+      writingStyles: state.writingStyles || [],
+      columns: state.columns,
+      templates: allTemplates().filter(t => t.kind === 'quick'),
+      customIps: reusableIps(),
+      activeStyleId: draft.writingStyleId || '',
+      activeColumnId: draft.columnId || '',
+    });
+    return;
+  }
   if (view === 'quick') {
-    workspace.innerHTML = quickView(device,sync,draft.quickStyle);
+    workspace.innerHTML = quickView(device, sync, draft.quickStyle);
     document.querySelector('#markdown').value = draft.markdown;
     updateQuick();
     setupScroll();
+    return;
   }
   if (view === 'free') {
     workspace.innerHTML = freeView({
@@ -170,14 +349,68 @@ function render() {
     });
     renderMaterials();
     renderBlocks();
+    return;
   }
   if (view === 'templates') {
     const purposes = [...new Set(allTemplates().map(t=>t.purpose))];
-    workspace.innerHTML = templatePage(templateFilter,purposes);
+    workspace.innerHTML = templatePage(templateFilter, purposes);
     renderTemplates();
+    return;
   }
   if (view === 'ips') {
     renderIps();
+    return;
+  }
+  if (view === 'credits') {
+    renderCreditsPage(workspace, {
+      workspaceId,
+      account: accountOverview,
+      onAccountUpdated: updateAccountSummary,
+    });
+    return;
+  }
+  if (view === 'models') {
+    renderModelsPage(workspace, { onUpdated: () => refreshModelStatus() });
+    return;
+  }
+  if (view === 'wechat') {
+    renderWechatPage(workspace, { modelStatus, onUpdated: () => refreshModelStatus() });
+    return;
+  }
+  if (view === 'account-center') {
+    renderAccountCenterPage(workspace, {
+      isOnline,
+      account: accountOverview,
+      hasStorage,
+      cloudMessage,
+      cloudConflict,
+      counts: workspaceCounts(),
+    });
+    return;
+  }
+  if (view === 'me') {
+    if (window.innerWidth <= 768) {
+      renderMobileMeHub(workspace, {
+        isOnline,
+        workspaceId,
+        account: accountOverview,
+        modelStatus,
+        hasStorage,
+        cloudMessage,
+        cloudConflict,
+        counts: workspaceCounts(),
+        onAccountUpdated: updateAccountSummary,
+      });
+    } else {
+      renderAccountCenterPage(workspace, {
+        isOnline,
+        account: accountOverview,
+        hasStorage,
+        cloudMessage,
+        cloudConflict,
+        counts: workspaceCounts(),
+      });
+    }
   }
 }
 function updateAiPreview(initialScroll) {
@@ -185,9 +418,12 @@ function updateAiPreview(initialScroll) {
   const preview = document.querySelector('#ai-preview');
   if (!preview) return;
   const scroll = initialScroll ?? (document.querySelector('#ai-preview-scroll')?.scrollTop || 0);
-  preview.replaceChildren(draft.markdown.trim()
-    ? renderArticle([draft.markdown], draft.quickStyle)
-    : renderArticle(['粘入文字并点击「开始排版」，排好的公众号文章会在这里全屏呈现。'], draft.quickStyle));
+  if (draft.markdown.trim()) {
+    preview.replaceChildren(renderArticle([draft.markdown], draft.quickStyle));
+    tagEditablePreviewParagraphs(preview, draft.markdown);
+  } else {
+    preview.replaceChildren(renderArticle(['粘入文字并点击「开始排版」，排好的公众号文章会在这里全屏呈现。'], draft.quickStyle));
+  }
   const scroller = document.querySelector('#ai-preview-scroll');
   if (scroller) scroller.scrollTop = scroll;
 }
@@ -413,7 +649,10 @@ function imageDialog() {
     submit.disabled = true;
     try {
       const file = data.get('file');
-      insertImage(file.size ? await readImage(file) : data.get('url'), data.get('alt'), selection);
+      const src = file.size
+        ? await persistImageUrl(await readImage(file), { draftId: active().id, kind: 'upload', name: String(data.get('alt') || file.name || '') })
+        : data.get('url');
+      insertImage(src, data.get('alt'), selection);
       dialog.close();
     } catch(error) { form.querySelector('.form-error').textContent = error.message; }
     finally { submit.disabled = false; }
@@ -461,7 +700,7 @@ function importDialog() {
       if (!/\.(md|markdown|txt|html?)$/i.test(file.name)) throw new Error('请选择 Markdown、TXT 或 HTML 文件。');
       if (file.size>2*1024*1024) throw new Error('文件大小请控制在 2 MB 以内。');
       const content = await file.text();
-      addImported(/\.html?$/i.test(file.name) ? htmlToMarkdown(content) : content,file.name.replace(/\.[^.]+$/,''));
+      addImported(/\.html?$/i.test(file.name) ? await htmlToMarkdown(content) : content,file.name.replace(/\.[^.]+$/,''));
     } else if (url) {
       if (!safeUrl(url) || !/^https?:/i.test(url)) throw new Error('请输入公开的 HTTP 或 HTTPS 网页链接。');
       let content, type, source;
@@ -472,7 +711,7 @@ function importDialog() {
         source = response.url || url;
         content = await response.text();
       } catch { throw new Error('此网页禁止跨站读取或暂时无法打开。可复制正文，或另存为 HTML 后导入。'); }
-      addImported(type.includes('html') ? htmlToMarkdown(content,source) : content,'链接导入');
+      addImported(type.includes('html') ? await htmlToMarkdown(content,source) : content,'链接导入');
     } else addImported(String(data.get('text')),'导入的文章');
   },'导入文章');
 }
@@ -556,56 +795,99 @@ function applyThemeToStyle(baseStyle, nextStyle) {
     ...(ending !== undefined ? { ending } : {}),
   };
 }
-function pendingTopics() {
-  const started = new Set(state.drafts.map(draft=>draft.topicId));
-  return state.topics.filter(topic=>!started.has(topic.id));
+function handleDraftPushed(draft) {
+  draft.lastPushedAt = Date.now();
+  draft.updatedAt = Date.now();
+  justPushedDraftId = draft.id;
+  articleFilter = 'pushed';
+  articleQuery = '';
+  persist({ immediate: true });
+  navigate('articles');
+  notify(`✓ 《${draft.title}》已推送至公众号草稿箱，已为你定位到「已推送」列表`);
 }
-function columnsPage() {
-  return `<section class="hub-page">
-    ${backToMe()}
-    <div class="hub-head"><h1>栏目预设</h1>${button('column-edit','新建栏目',{glyph:'plus',classes:'btn primary'})}</div>
-    <div class="topic-panel">
-      ${state.columns.length ? state.columns.map(column=>`<div class="topic-row">
-        <div class="topic-copy"><strong>${esc(column.name)}</strong>${column.audience ? `<p>${esc(column.audience)}</p>` : ''}</div>
-        ${button('column-edit','编辑',{value:column.id,classes:'btn small'})}
-      </div>`).join('') : '<p class="hint">保存一套写作要求、版式和 IP，可在创作时选用。</p>'}
-    </div>
-  </section>`;
+
+function editWritingStyle(id = '') {
+  const existing = id ? (state.writingStyles || []).find(item => item.id === id) : null;
+  openWritingStyleBuilder({
+    showDialog,
+    button,
+    existingStyle: existing,
+    modelConfigured: modelStatus.textConfigured,
+    onOpenSettings: () => {
+      openSettings({ showDialog, button });
+      notify('连接 AI 模型后即可一键提炼写作风格；你也可点击「跳过提炼」直接手写规则');
+    },
+    onSave: record => {
+      const previous = state.writingStyles || [];
+      state.writingStyles = [record, ...previous.filter(item => item.id !== record.id)];
+      if (!existing && (view === 'ai' || view === 'quick')) {
+        applyWritingStyle(record.id, active(), true);
+      }
+      persist({ immediate: true });
+      if (!hasStorage) {
+        state.writingStyles = previous;
+        notify('本机存储空间不足，写作风格未保存');
+        return;
+      }
+      render();
+      notify(`✓ 已保存写作风格「${record.name}」`);
+    },
+  });
 }
-function editColumn(id) {
+
+function applyWritingStyle(styleId, targetDraft = active(), silent = false) {
+  const draft = targetDraft;
+  const ws = (state.writingStyles || []).find(item => item.id === styleId);
+  draft.writingStyleId = ws?.id || '';
+  if (ws && (!draft.aiIntent || draft.aiIntent === 'preserve')) {
+    const srcLen = (draft.aiSource || '').replace(/\s/g, '').length;
+    draft.aiIntent = srcLen > 0 && srcLen <= 55 ? 'expand' : 'polish';
+  }
+  persist();
+  if (!silent) {
+    notify(ws ? `✦ 已引入写作风格「${ws.name}」` : '已恢复为默认标准文风');
+  }
+}
+
+function editColumn(id, prefillStyleId = '') {
   const column=state.columns.find(item=>item.id===id);
-  const select=(label,key,options)=>`<label class="field">${label}<select name="${key}">
-    <option value="">沿用文章当前设置</option>${options.map(({id,name})=>`<option value="${esc(id)}" ${column?.[key]===id?'selected':''}>${esc(name)}</option>`).join('')}
+  const prefilledStyle = prefillStyleId ? (state.writingStyles || []).find(s => s.id === prefillStyleId) : null;
+  const select=(label,key,options,emptyText='沿用文章当前设置',fallbackVal='')=>`<label class="field">${label}<select name="${key}">
+    <option value="">${esc(emptyText)}</option>${options.map(({id:optId,name})=>`<option value="${esc(optId)}" ${(column?.[key] ?? fallbackVal)===optId?'selected':''}>${esc(name)}</option>`).join('')}
   </select></label>`;
-  formDialog(column?'编辑栏目':'新建栏目',`
-    ${field('栏目名称','name',column?.name || '','required maxlength="60" placeholder="例如：工具实测"')}
-    ${field('读者定位（选填）','audience',column?.audience || '','maxlength="160"')}
-    <label class="field">文章结构（选填）<textarea name="structure" rows="3" maxlength="500">${esc(column?.structure || '')}</textarea></label>
-    ${select('排版模板','themeId',allTemplates().filter(item=>item.kind==='quick'))}
-    ${select('默认 IP','ipId',reusableIps())}
-    <label class="field">文末引导（选填）<textarea name="ending" rows="2" maxlength="180">${esc(column?.ending || '')}</textarea></label>
+  formDialog(column?'编辑栏目配方':'新建栏目配方',`
+    ${field('栏目名称','name',column?.name || (prefilledStyle ? prefilledStyle.name + '专栏' : ''),'required maxlength="60" placeholder="例如：工具实测 / 深度商业复盘"')}
+    ${select('绑定默认写作风格（选填，开写自动带入语感）','writingStyleId',state.writingStyles || [],'默认标准文风（不绑定特定风格）',prefillStyleId)}
+    ${field('读者定位（选填）','audience',column?.audience || '','maxlength="160" placeholder="例如：忙碌的一人公司创业者与产品人"')}
+    <label class="field">文章结构骨架（选填）<textarea name="structure" rows="3" maxlength="500" placeholder="例如：痛点现场 → 底层误区拆解 → 3步实操清单 → 避坑总结">${esc(column?.structure || '')}</textarea></label>
+    ${select('绑定排版模板','themeId',allTemplates().filter(item=>item.kind==='quick'))}
+    ${select('绑定默认出镜 IP','ipId',reusableIps(),'不绑定固定角色')}
+    <label class="field">固定文末引导（选填）<textarea name="ending" rows="2" maxlength="180">${esc(column?.ending || '')}</textarea></label>
     ${column ? button('column-delete','删除栏目',{value:id,classes:'text-btn'}) : ''}
   `,data=>{
     const values=Object.fromEntries([...data].map(([key,value])=>[key,value.trim()]));
     if (!values.name) throw new Error('请输入栏目名称。');
     const previous=state.columns;
     state.columns=[{id:column?.id || crypto.randomUUID(),...values},...previous.filter(item=>item.id!==column?.id)];
-    persist();
+    persist({ immediate:true });
     if (!hasStorage) {
       state.columns=previous;
       throw new Error('本机存储空间不足，栏目未保存。');
     }
     render();
-    notify('已保存栏目预设');
-  },'保存栏目');
+    notify('✓ 已保存栏目配方');
+  },'保存栏目配方');
   dialog.classList.add('topic-dialog');
 }
-function applyColumn(id) {
-  const draft=active();
+function applyColumn(id, targetDraft = active(), silent = false) {
+  const draft=targetDraft;
   const column=state.columns.find(item=>item.id===id);
   draft.columnId=column?.id || '';
   draft.columnInstruction=column ? [column.audience && '目标读者：'+column.audience,column.structure && '文章结构：'+column.structure].filter(Boolean).join('\n') : '';
   if (column) {
+    if (column.writingStyleId && (state.writingStyles || []).some(s => s.id === column.writingStyleId)) {
+      applyWritingStyle(column.writingStyleId, draft, true);
+    }
     const template=allTemplates().find(item=>item.id===column.themeId);
     for (const key of ['quickStyle','freeStyle']) {
       if (template) draft[key]=applyThemeToStyle(draft[key],template.style);
@@ -620,7 +902,10 @@ function applyColumn(id) {
     }
   }
   persist();
-  if (column) notify('已应用「'+column.name+'」');
+  if (column && !silent) {
+    const linkedWs = (state.writingStyles || []).find(s => s.id === column.writingStyleId);
+    notify(`✓ 已套用栏目配方「${column.name}」${linkedWs ? `（含文风：${linkedWs.name}）` : ''}`);
+  }
 }
 function markArticlePublished(id) {
   const draft=state.drafts.find(item=>item.id===id);
@@ -634,7 +919,7 @@ function markArticlePublished(id) {
     if (url && (!/^https?:\/\//i.test(url) || !URL.canParse(url))) throw new Error('请输入有效的文章链接。');
     draft.publishedAt=Date.now();
     draft.publishedUrl=url;
-    persist();
+    persist({ immediate:true });
     if (!hasStorage) {
       delete draft.publishedAt;
       delete draft.publishedUrl;
@@ -647,8 +932,13 @@ function markArticlePublished(id) {
 }
 function editTopic(id) {
   const topic = state.topics.find(item=>item.id===id);
+  const colSelect = state.columns.length ? `<label class="field">关联栏目（选填）<select name="columnId">
+    <option value="">不限定栏目</option>
+    ${state.columns.map(c => `<option value="${esc(c.id)}" ${topic?.columnId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+  </select></label>` : '';
   formDialog(topic ? '编辑选题' : '记选题',`
     ${field('一句想法','title',topic?.title || '','required maxlength="160" placeholder="例如：我怎么用 AI 整理采访笔记"')}
+    ${colSelect}
     <details class="topic-extras" ${topic?.url || topic?.notes ? 'open' : ''}>
       <summary>添加链接或素材（选填）</summary>
       <label class="field">原文链接<input type="url" name="url" value="${esc(topic?.url || '')}" inputmode="url" maxlength="2048" placeholder="https://"></label>
@@ -658,8 +948,8 @@ function editTopic(id) {
   `,data=>{
     const values=parseTopic(data);
     const previous=state.topics;
-    state.topics=[{id:topic?.id || crypto.randomUUID(),...values},...previous.filter(item=>item.id!==topic?.id)];
-    persist();
+    state.topics=[{...topic,id:topic?.id || crypto.randomUUID(),...values},...previous.filter(item=>item.id!==topic?.id)];
+    persist({ immediate:true });
     if (!hasStorage) {
       state.topics=previous;
       throw new Error('本机存储空间不足，选题未保存。');
@@ -669,19 +959,20 @@ function editTopic(id) {
   },'保存选题');
   dialog.classList.add('topic-dialog');
 }
-function startTopic(id) {
+function startTopic(id, targetMode = 'ai') {
   const existing=state.drafts.find(draft=>draft.topicId===id);
   if (existing) { actions['open-draft'](existing.id); return; }
   const topic=state.topics.find(item=>item.id===id);
   if (!topic) return;
-  const draft=createDraft(topic.title,'',[],styleFor(themes[0]));
+  const draft=createDraft(topic.title, targetMode === 'quick' ? `# ${topic.title}\n\n${topic.notes || ''}`.trim() : '', [], styleFor(themes[0]));
   Object.assign(draft,{topicId:id,aiSource:topicSource(topic),aiIntent:'expand',updatedAt:Date.now()});
+  if (topic.columnId) applyColumn(topic.columnId, draft, true);
   if (dialog.open) dialog.close();
   aiStep='write';
   aiDrawer='';
   editingParaIndex=-1;
-  createAndOpen(draft,'ai');
-  document.querySelector('#ai-source')?.scrollIntoView({block:'nearest'});
+  createAndOpen(draft, targetMode);
+  if (targetMode === 'ai') document.querySelector('#ai-source')?.scrollIntoView({block:'nearest'});
 }
 function openDrafts() {
   const all = allTemplates();
@@ -912,6 +1203,8 @@ function openAIFlow() {
   openFormatDialog({
     showDialog,button,source:draftContent()===demo?'':draftContent(),
     choices:allTemplates().filter(item=>item.kind==='quick'),
+    writingStyles:state.writingStyles || [],
+    initialStyleId:active().writingStyleId || '',
     onIllustrate:()=>openIpStudio({startWithPlan:true,flow:true}),
     onApply:(markdown,themeId,save)=>{
       const title=markdown.match(/^#\s+(.+)$/m)?.[1].trim().slice(0,48) || '整理后的文章';
@@ -981,6 +1274,7 @@ function openDraftPublish(draft=active(),mode=activeEditorMode()) {
       persist();
       if (view==='articles' && articleStage(draft)!==previous) render();
     },
+    onPushed: () => handleDraftPushed(draft),
     onBack:()=>view==='articles' ? dialog.close() : openArticleFooter({flow:true}),
   });
 }
@@ -1108,10 +1402,14 @@ async function openIpStudio({profile,isDemo=false,profileOnly=false,flow=false,r
     ordinary:profile ? false : (savedPlan?.ordinary ?? !ip.name),demo:isDemo,curatedDemo:isDemo || Boolean(draft.ipDemo),
     profileId:profile?.kind==='我的 IP' ? profile.id : ip.profileId,
     slots:savedPlan?.slots || [...originalStudioSlots],visualStyle:savedPlan?.style || '跟随 IP 风格',
-    shots,candidates:[],avatarStyles:avatarStyles.slice(0,avatarStyleCount),avatarGrid:null,illustrationScheme,
+    shots,candidates:[...new Set([oldIp.referencePhoto,image].filter(Boolean))],avatarStyles:avatarStyles.slice(0,avatarStyleCount),avatarGrid:null,illustrationScheme,
     dirty:Boolean(shots.length && (savedPlan.ipId!==(profile?.id || ip.profileId || '') || (savedPlan.schemeId || '')!==(illustrationScheme?.id || ''))),designPrompt:'',
     profiles:reusableIps(),paletteIdeas:initialPaletteIdeas,
-    brandChoices,customSchemePicked:Boolean(profile?.colors),creatorStep,
+    brandChoices,customSchemePicked:Boolean(profile?.colors),creatorStep:[1,2,3].includes(creatorStep) ? creatorStep : 1,
+    avatarMode:'direct',
+    boardMode:illustrationScheme?.uploadedDirect ? 'upload' : 'from-avatar',
+    boardIncludeAvatar:true,
+    busyLabel:'',lastAction:'',errorDiag:null,boardErrorDiag:null,
     boardStyle:illustrationScheme?.style || 'teaching',boardDirection:illustrationScheme?.direction || '',
     boardDrafts:illustrationScheme?.board ? {[illustrationScheme.style]:illustrationScheme} : {},
     boardAvatar:ip.image || ip.referencePhoto,boardReference:'',boardMessage:'',
@@ -1159,6 +1457,10 @@ function refreshLiveIpCard() {
   if (!studio.customSchemePicked) {
     studio.articleStyle.colors = structuredClone(studio.brandChoices[0].colors);
   }
+  const liveName = dialog.querySelector('[data-live-ip-name]');
+  if (liveName) liveName.textContent = studio.ip.name?.trim() || '你的 IP 名称';
+  const liveBio = dialog.querySelector('[data-live-ip-bio]');
+  if (liveBio) liveBio.textContent = studio.ip.bio?.trim() || '公众号文章开篇与文末实景小头像效果';
   const mount = dialog.querySelector('#ip-live-card-mount');
   if (mount) {
     mount.innerHTML = renderIpPanoramaHtml(
@@ -1169,13 +1471,15 @@ function refreshLiveIpCard() {
         colors:studio.articleStyle.colors || studio.brandChoices[0].colors,
         dna:studio.ip,
       },
-      { paletteChoices:studio.brandChoices, showPalettePicker:true }
+      { paletteChoices:studio.brandChoices, showPalettePicker:false }
     );
   }
-  const placements=dialog.querySelector('[data-ip-placement-options]');
-  if (placements) placements.innerHTML=renderIpPlacementOptions(studio);
+  const headerPlacements = dialog.querySelector('[data-ip-placement-header]');
+  if (headerPlacements) headerPlacements.innerHTML = renderIpPlacementOptions(studio, 'header');
+  const footerPlacements = dialog.querySelector('[data-ip-placement-footer]');
+  if (footerPlacements) footerPlacements.innerHTML = renderIpPlacementOptions(studio, 'footer');
   const genBtn = dialog.querySelector('[data-action="ip-studio-generate-asset"][data-value="avatar"]');
-  if (genBtn) genBtn.disabled = Boolean(studio.busy) || !Boolean(selectedAvatarReference(studio) || studio.ip.appearance?.trim());
+  if (genBtn) genBtn.disabled = Boolean(studio.busy) || !Boolean(selectedAvatarReference(studio) || studio.ip.appearance?.trim() || studio.ip.avatarDirection?.trim());
 }
 
 function renderIpStudio() {
@@ -1215,40 +1519,61 @@ function studioIsOpen(current) {
 
 function openIpIllustrationEditor(id) {
   const profile=state.customIps.find(item=>item.id===id);
-  if (profile) return openIpStudio({profile,profileOnly:true,creatorStep:2});
+  if (profile) return openIpStudio({profile,profileOnly:true,creatorStep:3});
 }
 
-function creatorStep(step) {
-  if (!studio?.profileOnly || studio.busy) return;
-  if (step===2 && (!studio.ip.name.trim() || !(studio.ip.image || studio.ip.referencePhoto))) {
-    studioMessage('请先填写 IP 名称，并设置一张头像。');
-    return;
+function creatorStep(stepVal) {
+  const step = Number(stepVal);
+  if (!studio?.profileOnly || studio.busy || ![1, 2, 3].includes(step)) return;
+  if (step >= 2) {
+    if (!studio.ip.name.trim()) {
+      studioMessage('请先填写第 1 步的 IP 名称（例如：净弘AGI）。');
+      dialog.querySelector('[data-studio-field="name"]')?.focus();
+      return;
+    }
+    if (!(studio.ip.image || studio.ip.referencePhoto)) {
+      studioMessage('请先上传一张现成头像，或切换到「AI 生成」制作头像。');
+      return;
+    }
   }
-  studio.creatorStep=step;
+  studio.errorDiag = null;
+  studio.boardErrorDiag = null;
+  studio.creatorStep = step;
   renderIpStudio();
-  dialog.scrollTop=0;
+  dialog.scrollTop = 0;
 }
 
 function boardHasPendingInputs(current) {
   const board=current.boardDrafts[current.boardStyle];
-  return Boolean(!board || current.boardAvatar!==(current.ip.image || current.ip.referencePhoto) ||
+  if (!board) return false;
+  if (board.uploadedDirect) return false;
+  return Boolean(current.boardAvatar!==(current.ip.image || current.ip.referencePhoto) ||
     (board.direction || '')!==current.boardDirection.trim() ||
     (board.sourceReference || '')!==current.boardReference);
 }
 
 async function generateIpIllustrationBoard() {
   const current=studio;
-  if (!current?.profileOnly || current.creatorStep!==2 || current.busy) return;
+  if (!current?.profileOnly || current.creatorStep!==3 || current.busy) return;
   const {ip,boardStyle:style,boardReference,articleStyle}=current;
   const avatar=ip.image || ip.referencePhoto;
-  if (!avatar) {studioMessage('请先完成资产卡里的头像。'); return;}
+  const useRefMode = current.boardMode === 'from-reference';
+  const includeAvatar = !useRefMode || current.boardIncludeAvatar !== false;
+  const rawRefs = [includeAvatar ? avatar : '', useRefMode ? boardReference : ''].filter(Boolean);
+  if (!rawRefs.length) {
+    studioMessage(useRefMode ? '请先上传一张画风参考图，或勾选结合第 1 步头像生成。' : '请先在第 1 步上传或生成角色头像。');
+    return;
+  }
   const direction=current.boardDirection.trim();
   current.busy=true;
-  current.boardMessage='正在生成五类示意图的画板…';
+  current.busyLabel='正在调用生图模型绘制五类正文配图画板…';
+  current.lastAction='生成 IP 正文配图画板';
+  current.boardErrorDiag=null;
+  current.boardMessage='';
   renderIpStudio();
   try {
-    const refs=await Promise.all([avatar,boardReference].filter(Boolean).map(src=>
-      imageDataUrl(src,{mime:'image/jpeg',maxWidth:1200,maxBytes:2_000_000})));
+    const refs=await Promise.all(rawRefs.map(src=>src.startsWith('data:') ? src :
+      imageDataUrl(src,{mime:'image/jpeg',maxWidth:1024,maxBytes:850_000})));
     const palette=articleStyle.colors;
     const avatarStyle=[
       styleMetaFor(ip.portraitStyle).scenePrompt,
@@ -1258,61 +1583,75 @@ async function generateIpIllustrationBoard() {
     ].filter(Boolean).join('。');
     const prompt=illustrationBoardPrompt({
       style,avatarStyle,direction,
-      identity:'出镜角色：'+ip.name+'。\n'+ipIdentityPrompt({...ip,portraitStyle:'',style:''},true),
+      identity:includeAvatar && avatar ? ('出镜角色：'+ip.name+'。\n'+ipIdentityPrompt({...ip,portraitStyle:'',style:''},true)) : '',
     });
-    const {image,warning}=await requestAI('images',{kind:'illustrationBoard',prompt,references:refs,name:ip.name+' · 正文配图画板'});
+    const {image,warning}=await requestAI('images',{kind:'illustrationBoard',prompt,references:refs,name:(ip.name || 'IP')+' · 正文配图画板'},{action:'生成 IP 正文配图画板'});
     if (current.boardAvatar!==avatar) current.boardDrafts={};
     current.boardAvatar=avatar;
-    current.boardDrafts[style]={id:crypto.randomUUID(),style,board:image,rules:articleIllustrationRules,direction,sourceReference:boardReference};
-    current.boardMessage=warning || '画板已生成。可以调整要求再重绘，也可以连同文末样式一起确认。';
-  } catch (error) {current.boardMessage=error.message;}
-  finally {
+    current.boardDrafts[style]={id:crypto.randomUUID(),style,board:image,rules:articleIllustrationRules,direction,sourceReference:useRefMode?boardReference:'',uploadedDirect:false};
+    current.boardMessage=warning || '✓ 配图画板已生成！可继续调整要求重绘，或点击右下角保存整套 IP。';
+  } catch (error) {
+    current.boardErrorDiag = normalizeAiError(error, { action:'生成 IP 正文配图画板' });
+    current.boardMessage = '';
+  } finally {
     current.busy=false;
+    current.busyLabel='';
     if (studioIsOpen(current)) renderIpStudio();
   }
 }
 
 function confirmIpIllustrationEditor() {
-  if (!studio?.profileOnly || studio.creatorStep!==2 || studio.busy || boardHasPendingInputs(studio)) return;
-  const {sourceReference,...scheme}=studio.boardDrafts[studio.boardStyle];
-  studio.illustrationScheme=scheme;
+  if (!studio?.profileOnly || studio.creatorStep!==3 || studio.busy) return;
+  const activeBoard = studio.boardDrafts[studio.boardStyle];
+  if (activeBoard?.board) {
+    const { sourceReference, ...scheme } = activeBoard;
+    scheme.direction = studio.boardDirection.trim();
+    studio.illustrationScheme = scheme;
+  } else {
+    studio.illustrationScheme = null;
+  }
   saveStudioProfile();
 }
 
 async function generateCreatorFooter() {
   const current=studio;
-  if (!current?.profileOnly || current.creatorStep!==2 || current.busy || !isIpStarFooter(current.ip.footerLayout)) return;
+  if (!current?.profileOnly || ![2,3].includes(current.creatorStep) || current.busy || !isIpStarFooter(current.ip.footerLayout)) return;
   const {ip,articleStyle}=current;
   const avatar=ip.image || ip.referencePhoto;
   if (!avatar) return;
   const fullPoster=ip.footerLayout==='starposter';
   current.busy=true;
+  current.busyLabel=fullPoster?'正在结合你的 IP 绘制整张关注星标海报…':'正在生成文末角色插画…';
+  current.lastAction=fullPoster?'生成关注星标海报':'生成文末星标插画';
+  current.errorDiag=null;
   renderIpStudio();
-  studioMessage(fullPoster?'正在生成整张关注星标海报…':'正在生成文末角色插画…');
+  studioMessage(current.busyLabel);
   let message='';
   try {
     if (fullPoster) {
       const {image,warning}=await generateStarPoster(ip,articleStyle.colors,{characterStyle:styleMetaFor(ip.portraitStyle).scenePrompt});
       ip.footerPoster=image;
-      message=warning || '整张海报已生成，确认后会随 IP 用在文章结尾。';
+      message=warning || '✓ 整张星标海报已生成，保存后会随 IP 用在文章结尾。';
       return;
     }
-    const reference=await imageDataUrl(avatar,{mime:'image/jpeg',maxWidth:1200,maxBytes:2_000_000});
+    const reference=await imageDataUrl(avatar,{mime:'image/jpeg',maxWidth:1024,maxBytes:850_000});
     const {image,warning}=await requestAI('images',{kind:'footer',references:[reference],name:ip.name+' · 星标插画',prompt:[
       '绘制适合公众号文末的横版插画。一名角色朝读者自然微笑，用手势指向一枚亮色星星。保留参考头像的脸型、发型和配件。',
       '让角色占画面的主体，左右保留少量留白。',
       styleMetaFor(ip.portraitStyle).scenePrompt,
       '主色 '+articleStyle.colors.color+'，点缀色 '+articleStyle.colors.accent+'。保持大色块、留白和手机上可辨认的轮廓。',
       '独立插画，无文字、按钮、截图、软件界面、品牌标识和二维码。',
-    ].join('\n')});
+    ].join('\n')},{action:'生成文末星标插画'});
     ip.footerImage=image;
     ip.footerImageAlt='角色指向一枚星星';
-    message=warning || '角色插画已加入文末预览。';
+    message=warning || '✓ 角色插画已加入文末预览。';
   } catch(error) {
-    message=error.message;
+    current.errorDiag = normalizeAiError(error, { action: current.lastAction });
+    message='';
   } finally {
     current.busy=false;
-    if (studioIsOpen(current)) {renderIpStudio(); studioMessage(message);}
+    current.busyLabel='';
+    if (studioIsOpen(current)) {renderIpStudio(); if (message) studioMessage(message);}
   }
 }
 function dirtyStudio() {
@@ -1447,18 +1786,23 @@ async function runIpProfileTask(activity,work) {
   const current=studio;
   if (!current?.profileOnly || current.busy) return;
   current.busy=true;
+  current.busyLabel=activity;
+  current.lastAction=activity;
+  current.errorDiag=null;
   renderIpStudio();
   studioMessage(activity);
   let message='';
   try {
     message=await work(current);
   } catch (error) {
-    message=error.message;
+    current.errorDiag = normalizeAiError(error, { action: activity });
+    message='';
   } finally {
     current.busy=false;
+    current.busyLabel='';
     if (studioIsOpen(current)) {
       renderIpStudio();
-      studioMessage(message);
+      if (message) studioMessage(message);
     }
   }
 }
@@ -1466,7 +1810,7 @@ async function runIpProfileTask(activity,work) {
 function suggestIpAccount() {
   if (!studio.ip.role.trim()) { studioMessage('请先填写一句话账号定位。'); return; }
   return runIpProfileTask('正在整理主页简介和内容主题…',async current=>{
-    const {bio,topics}=await requestAI('ip/format',{mode:'ipAccount',source:current.ip.role,direction:current.ip.name});
+    const {bio,topics}=await requestAI('ip/format',{mode:'ipAccount',source:current.ip.role,direction:current.ip.name},{action:'AI 拟定 IP 简介'});
     if (!studioIsOpen(current)) return '';
     current.ip.bio=bio;
     current.ipProject.topics=topics;
@@ -1476,15 +1820,16 @@ function suggestIpAccount() {
 }
 
 function extractProfilePhotoDna() {
-  if (!studio.ip.referencePhoto) return;
-  return runIpProfileTask('正在根据参考图提取辨识点…',async current=>{
-    const image=await imageDataUrl(current.ip.referencePhoto,{mime:'image/jpeg',maxWidth:1000,maxBytes:1_500_000});
-    const {appearance,anchors}=await requestAI('ip/format',{mode:'ipPhoto',source:current.ip.type==='real'?'真人 IP':'虚拟形象 IP',image});
+  const srcPhoto = studio?.ip?.image || studio?.ip?.referencePhoto;
+  if (!srcPhoto) return;
+  return runIpProfileTask('正在调用视觉模型识别头像外观特征…',async current=>{
+    const image=await imageDataUrl(srcPhoto,{mime:'image/jpeg',maxWidth:960,maxBytes:800_000});
+    const {appearance,anchors}=await requestAI('ip/format',{mode:'ipPhoto',source:current.ip.type==='real'?'真人 IP':'虚拟形象 IP',image},{action:'AI 识别头像特征'});
     if (!studioIsOpen(current)) return '';
     Object.assign(current.ip,{appearance,anchors});
     clearAvatarGrid();
     invalidateIpAssets(current.ipProject,{includeScene:true});
-    return '已提取外观和辨识点，可以按实际形象修正。';
+    return '✓ 已提取外观和辨识点，可按实际形象微调。';
   });
 }
 
@@ -1633,8 +1978,8 @@ async function generateStudioImage(kind,id) {
   if (kind==='article' && (!shot || (!ordinary && !references.some(Boolean) && !ip.appearance.trim()))) {
     studioMessage('请先设置主形象或描述角色外观。'); return;
   }
-  if (kind==='avatar' && !subject && !ip.appearance.trim()) {
-    studioMessage('请先上传一张参考图，或写一句角色形象描述。'); return;
+  if (kind==='avatar' && !subject && !ip.appearance.trim() && !ip.avatarDirection?.trim()) {
+    studioMessage('请先上传一张参考图，或填写角色形象描述。'); return;
   }
   if ((kind==='views' || kind==='sample') && !ip.image) {
     studioMessage('请先选择主形象。'); return;
@@ -1665,12 +2010,19 @@ async function generateStudioImage(kind,id) {
     : kind==='sample' ? identity + '\n生成适用于公众号的横版配图样张，单一角色，' + sampleScenes[(ip.samples?.length || 0)%sampleScenes.length] + '。无文字或水印。'
     : [shot.prompt,!ordinary && identity,!ordinary && articleRefs.guidance].filter(Boolean).join('\n');
   studio.busy=true;
+  studio.busyLabel = profileAvatar
+    ? '正在按画风与辨识特征绘制 IP 头像…'
+    : kind === 'article'
+      ? `正在生成「${shot?.heading || '正文'}」配图…`
+      : '正在根据提示词和参考图生成图片…';
+  studio.lastAction = profileAvatar ? 'AI 生成 IP 头像' : 'AI 生成文章配图';
+  studio.errorDiag = null;
   renderIpStudio();
-  studioMessage('正在根据提示词和参考图生成图片…');
+  studioMessage(studio.busyLabel);
   let message='';
   try {
     const images=await Promise.all(references.filter(Boolean).map(ref=>ref.startsWith('data:') ? ref :
-      imageDataUrl(ref,{mime:'image/jpeg',maxWidth:1200,maxBytes:2_000_000})));
+      imageDataUrl(ref,{mime:'image/jpeg',maxWidth:1024,maxBytes:850_000})));
     const {image,warning}=await generateIllustration({
       kind,prompt,references:images,draftId:pending.demo || pending.profileOnly ? '' : pending.draftId,
       shotId:shot?.id,name:shot?.heading || ip.name,
@@ -1694,17 +2046,19 @@ async function generateStudioImage(kind,id) {
     else if (kind==='sample') ip.samples=[...(ip.samples || []),image];
     else if (profileAvatar) {
       ip.image=image;
-      pending.candidates.push(image);
+      if (!pending.candidates.includes(image)) pending.candidates.push(image);
     }
     else {ip.image=image; delete ip.views;}
-    message=warning || (kind==='article'?'配图已生成并直接插到文章对应位置。':profileAvatar?'IP 头像已生成并同步到全景资产卡。':'图片已生成，请查看角色是否一致。');
+    message=warning || (kind==='article'?'✓ 配图已生成并直接插到文章对应位置。':profileAvatar?'✓ IP 头像已生成！可继续进入下一步配置品牌色与名片。':'✓ 图片已生成，请查看角色是否一致。');
   } catch(error) {
-    message=error.message;
+    pending.errorDiag = normalizeAiError(error, { action: pending.lastAction });
+    message='';
   } finally {
     pending.busy=false;
+    pending.busyLabel='';
     if (studioIsOpen(pending)) {
       renderIpStudio();
-      studioMessage(message);
+      if (message) studioMessage(message);
     }
   }
 }
@@ -1725,7 +2079,7 @@ function buildStudioProfile(current,id) {
     dna.personalDna = derivePersonalDna(dna);
     dna.styleDna = styleMeta.styleDna;
     dna.style = styleMeta.scenePrompt;
-    dna.header = true;
+    dna.header = dna.header !== false;
     dna.headerLayout ||= 'ipcard';
     dna.footerLayout ||= 'ipcard';
     dna.chapters = false;
@@ -1747,7 +2101,7 @@ function persistStudioProfile(current) {
   const item=buildStudioProfile(current,current.profileId || crypto.randomUUID());
   const previous=state.customIps;
   state.customIps=[item,...previous.filter(profile=>profile.id!==item.id)];
-  persist();
+  persist({ immediate:true });
   if (!hasStorage) {
     state.customIps=previous;
     studioMessage('浏览器存储空间不足，当前设定尚未保存。');
@@ -1815,6 +2169,7 @@ function exportIpProject(pack) {
       personalDNA:{appearance:dna.appearance,anchors:dna.anchors,variation:dna.variation,avoid:dna.avoid},
       styleDNA:{style:dna.portraitStyle,details:dna.style,palette:project.palette},
       generationRules:ipIdentityPrompt(dna,true)};
+    const { downloadIpAssetOverview, downloadIpAssetPack } = await import('./ip-asset-export.js');
     const downloadExport=pack ? downloadIpAssetPack : downloadIpAssetOverview;
     const {filename}=await downloadExport(metadata,assets);
     return '已下载 '+filename+'。';
@@ -1884,39 +2239,100 @@ function createIpDemo() {
 }
 async function updateStudioImage(key,file) {
   const pending=studio;
+  if (!pending || pending.busy) return;
+  pending.busy = true;
+  pending.busyLabel = '正在压缩并保存你上传的图片…';
+  pending.errorDiag = null;
+  pending.boardErrorDiag = null;
+  renderIpStudio();
+  let feedbackMsg = '';
   try {
-    if (!pending || pending.busy) return;
     const type=pending.ip.type;
-    if (key==='referencePhoto') {
+    if (key==='directAvatar' || key==='referencePhoto') {
       const [data,photo]=await Promise.all([readImage(file).then(extractIp),fitStudioImage(file)]);
-      if (!studioIsOpen(pending) || pending.busy || pending.ip.type!==type) return;
+      if (!studioIsOpen(pending) || pending.ip.type!==type) return;
+      const persistedPhoto = await persistImageUrl(photo, { kind: 'avatar', name: studio.ip.name || 'IP主头像' });
+      if (!studioIsOpen(pending) || pending.ip.type!==type) return;
       const oldRef = studio.ip.referencePhoto;
       studio.paletteIdeas=data.palettes;
-      studio.ip.referencePhoto=photo;
+      studio.ip.referencePhoto=persistedPhoto;
       if (studio.profileOnly) {
-        if (!studio.ip.image || studio.ip.image === oldRef) studio.ip.image = photo;
+        if (key === 'directAvatar' || !studio.ip.image || studio.ip.image === oldRef) {
+          studio.ip.image = persistedPhoto;
+        }
+        if (!studio.candidates.includes(persistedPhoto)) studio.candidates.push(persistedPhoto);
         studio.brandChoices = buildIpPaletteChoices({
           name:studio.ip.name, bio:studio.ip.bio, extractedIdeas:studio.paletteIdeas,
         });
-        studio.customSchemePicked = false;
-        studio.articleStyle.colors = structuredClone(studio.brandChoices[0].colors);
+        if (!studio.customSchemePicked) {
+          studio.articleStyle.colors = structuredClone(studio.brandChoices[0].colors);
+        }
+        feedbackMsg = key === 'directAvatar'
+          ? '✓ 已有头像上传完成！无需 AI 生成，填写名称后即可直接进入下一步。'
+          : '✓ 参考图已就绪，可选择画风后点击 AI 生成头像。';
       } else {
         studio.articleStyle.colors=data.palettes[0].colors;
         if (!studio.ip.image) studio.ip.image=data.image;
       }
       dirtyStudio();
+    } else if (key === 'boardDirectUpload' && pending.profileOnly) {
+      const inline = await fitStudioImage(file);
+      if (!studioIsOpen(pending)) return;
+      const persisted = await persistImageUrl(inline, {
+        kind: 'illustrationBoard',
+        name: (pending.ip.name || 'IP') + ' · 正文配图画板',
+      });
+      if (!studioIsOpen(pending)) return;
+      const style = pending.boardStyle || 'character';
+      pending.boardAvatar = pending.ip.image || pending.ip.referencePhoto;
+      pending.boardDrafts[style] = {
+        id: crypto.randomUUID(),
+        style,
+        board: persisted,
+        rules: articleIllustrationRules,
+        direction: pending.boardDirection.trim(),
+        uploadedDirect: true,
+      };
+      pending.boardMessage = '✓ 已上传你的专属 IP 配图样板，可直接点击右下角保存整套 IP！';
+      feedbackMsg = pending.boardMessage;
+    } else if (key === 'footerPoster' && pending.profileOnly) {
+      const inline = await fitStudioImage(file);
+      if (!studioIsOpen(pending)) return;
+      const persisted = await persistImageUrl(inline, {
+        kind: 'footer',
+        name: (pending.ip.name || 'IP') + ' · 文末关注海报',
+      });
+      if (!studioIsOpen(pending)) return;
+      pending.ip.footerPoster = persisted;
+      feedbackMsg = '✓ 已上传本地文末海报！';
     } else {
       const src=await fitStudioImage(file);
-      if (!studioIsOpen(pending) || pending.busy) return;
+      if (!studioIsOpen(pending)) return;
       if (key==='boardReference' && pending.profileOnly) {
-        pending.boardReference=src;
+        pending.boardReference = await persistImageUrl(src, { kind: 'upload', name: '配图画风参考' });
+        feedbackMsg = '✓ 画风参考图已加载，可点击下方按钮生成配图画板。';
       } else if (key==='avatarReferenceUpload' && pending.profileOnly) {
-        pending.avatarReferenceUpload=src;
+        pending.avatarReferenceUpload = await persistImageUrl(src, { kind: 'avatar', name: '头像参考图' });
         pending.avatarReferenceChoice='upload';
-      } else studio.ip[key]=src;
+        feedbackMsg = '✓ 参考图已加载。';
+      } else {
+        studio.ip[key]=src;
+      }
     }
-    renderIpStudio();
-  } catch (error) { studioMessage(error.message); }
+  } catch (error) {
+    if (pending.creatorStep === 3) {
+      pending.boardErrorDiag = normalizeAiError(error, { action: '上传配图图片' });
+    } else {
+      pending.errorDiag = normalizeAiError(error, { action: '上传角色图片' });
+    }
+  } finally {
+    pending.busy = false;
+    pending.busyLabel = '';
+    if (studioIsOpen(pending)) {
+      renderIpStudio();
+      if (feedbackMsg) studioMessage(feedbackMsg);
+    }
+  }
 }
 function placeShotInDraft(draft, shot, newSrc, explicitPrevSrc = '') {
   if (!newSrc) return;
@@ -1994,15 +2410,21 @@ async function refreshModelStatus() {
       fetch('/api/wechat/draft', { signal:AbortSignal.timeout(3000) }).then(r => r.json()).catch(() => ({})),
     ]);
     const next = {
-      textConfigured:Boolean(textRes.configured),
-      textModel:textRes.model || '',
-      imageConfigured:Boolean(imgRes.configured),
-      wechatConfigured:Boolean(wxRes.configured),
+      textConfigured: isOnline ? true : Boolean(textRes.configured),
+      textModel: textRes.model || '',
+      imageConfigured: isOnline ? true : Boolean(imgRes.configured),
+      wechatConfigured: Boolean(wxRes.configured),
     };
     const changed = JSON.stringify(next) !== JSON.stringify(modelStatus);
     modelStatus = next;
-    if (changed && (view === 'ai' || view === 'ips') && !aiBusy) render();
+    refreshShellOnly();
+    if (changed && (view === 'ai' || view === 'ips' || view === 'me') && !aiBusy) render();
   } catch { /* Offline local formatting still works. */ }
+  if (isOnline) {
+    fetchAccountOverview(workspaceId).then(summary => {
+      updateAccountSummary(summary);
+    }).catch(() => {});
+  }
 }
 
 function selectDraftIp(ipId, draft = active(), {applyBrand=true} = {}) {
@@ -2048,7 +2470,7 @@ function extractArticleTitle(markdown, fallback = '新文章') {
 
 function openWelcomeModal(index = 0) {
   welcomeSlide = index;
-  showDialog('欢迎使用净弘AGI公众号工作台', welcomeModalBody(welcomeSlide), 'welcome-dialog');
+  showDialog('欢迎使用赛博净弘自媒体工作台', welcomeModalBody(welcomeSlide), 'welcome-dialog');
 }
 
 function buildIntentInstruction(intent, custom) {
@@ -2066,6 +2488,7 @@ function startGenProgress(fast = false) {
   clearInterval(genTimer);
   genStage = 0;
   genError = '';
+  genErrorDiag = null;
   const interval = fast ? 210 : 1800;
   genTimer = setInterval(() => {
     if (genStage < 3) {
@@ -2090,8 +2513,14 @@ async function submitAiCreate({ forceLocal = false } = {}) {
   if (!source) { notify('先粘贴一段文字，或写一句选题想法'); sourceEl?.focus(); return; }
 
   const shortTopic = source.replace(/\s/g, '').length <= 55;
-  const intent = forceLocal ? 'preserve' : (draft0.aiIntent || (shortTopic && modelStatus.textConfigured ? 'expand' : 'preserve'));
-  const direction = forceLocal ? '' : buildIntentInstruction(intent, [intent==='preserve' ? '' : draft0.columnInstruction,customInst].filter(Boolean).join('\n'));
+  const activeWs = (state.writingStyles || []).find(ws => ws.id === draft0.writingStyleId);
+  const intent = forceLocal
+    ? 'preserve'
+    : (draft0.aiIntent || (shortTopic && modelStatus.textConfigured ? 'expand' : (activeWs && modelStatus.textConfigured ? 'polish' : 'preserve')));
+  const styleDirective = !forceLocal && intent !== 'preserve' && activeWs ? buildWritingStyleDirective(activeWs) : '';
+  const direction = forceLocal
+    ? ''
+    : buildIntentInstruction(intent, [styleDirective, intent==='preserve' ? '' : draft0.columnInstruction, customInst].filter(Boolean).join('\n\n'));
 
   if (!forceLocal && !modelStatus.textConfigured && (intent !== 'preserve' || customInst)) {
     draft0.aiSource = source;
@@ -2131,7 +2560,7 @@ async function submitAiCreate({ forceLocal = false } = {}) {
   try {
     let markdown;
     if (useRemote) {
-      const data = await requestAI('format', { source, direction, mode:'smart' });
+      const data = await requestAI('format', { source, direction, mode:'smart' }, { action:'AI 创作排版' });
       markdown = data.markdown;
     } else {
       await new Promise(resolve => setTimeout(resolve, 820));
@@ -2150,7 +2579,8 @@ async function submitAiCreate({ forceLocal = false } = {}) {
   } catch (error) {
     clearInterval(genTimer);
     aiBusy = null;
-    genError = error.message || '网络或模型响应超时，可先用本地排版查看效果。';
+    genErrorDiag = normalizeAiError(error, { action:'AI 创作排版' });
+    genError = genErrorDiag.message || '网络或模型响应超时，可先用本地排版查看效果。';
     render();
   }
 }
@@ -2226,7 +2656,7 @@ async function generateOneDraftShot(shotId, draft = active()) {
   }
   if (!modelStatus.imageConfigured) {
     openSettings({ showDialog, button });
-    notify('请先在模型设置中填写百炼 API Key，或点「换图」上传本地图片');
+    notify('请先在模型设置中配置图像 API Key，或点「换图」上传本地图片');
     return false;
   }
   const ipId = draftSelectedIpId(draft);
@@ -2243,7 +2673,7 @@ async function generateOneDraftShot(shotId, draft = active()) {
   }
   const identity=scheme ? {...dna,portraitStyle:'',style:''} : dna;
   const prompt=[shot.prompt,!ordinary && ipIdentityPrompt(identity,Boolean(references.length)),!ordinary && guidance].filter(Boolean).join('\n');
-  const images = await Promise.all(references.map(ref=>imageDataUrl(ref,{mime:'image/jpeg',maxWidth:1200,maxBytes:2_000_000})));
+  const images = await Promise.all(references.map(ref=>ref.startsWith('data:') ? ref : imageDataUrl(ref,{mime:'image/jpeg',maxWidth:1024,maxBytes:850_000})));
   const { image } = await generateIllustration({
     kind:'article', prompt, references:images, draftId:draft.id, shotId:shot.id, name:shot.heading,
   },{whiteBackground:scheme?.style==='sketch'});
@@ -2298,7 +2728,46 @@ const lookupTemplate = id => allTemplates().find(t=>t.id===id);
 const lookupPlan = id => state.plans.find(p=>p.id===id);
 
 const actions = {
-  close:()=>dialog.close(), 'model-settings':()=>openSettings({showDialog,button}), 'wechat-settings':()=>openSettings({showDialog,button},'keys'), drafts:openDrafts, 'my-ips':showPlans,
+  close:()=>dialog.close(),
+  'model-settings':()=>openSettings({showDialog,button}),
+  'wechat-settings':()=>openSettings({showDialog,button},'keys'),
+  drafts:openDrafts,
+  'my-ips':showPlans,
+  'cloud-sync-now':()=>{
+    if (!cloudSync) { notify('当前为本地离线工作区，已自动保存在本机'); return; }
+    notify('正在与云端同步工作区…');
+    void cloudSync.refresh();
+  },
+  'cloud-resolve-conflict':()=>{
+    if (!cloudSync) return;
+    void cloudSync.useCloud(contents => download('本机工作区冲突备份.json', new Blob([JSON.stringify(contents, null, 2)], { type:'application/json' })));
+  },
+  'export-workspace-backup':()=>{
+    persistence.flush();
+    const stamp = new Date().toISOString().slice(0, 10);
+    download(`赛博净弘工作区备份-${stamp}.json`, new Blob([JSON.stringify(state, null, 2)], { type:'application/json;charset=utf-8' }));
+    notify('已导出完整工作区 JSON 备份');
+  },
+  'account-logout':async()=>{
+    if (!window.confirm('确定退出当前登录账号吗？')) return;
+    persistence.flush();
+    try {
+      await fetch('/api/auth/email', {
+        method:'POST',
+        headers:{ 'Content-Type':'application/json' },
+        body:JSON.stringify({ action:'logout' }),
+      });
+    } catch { /* Redirect cleanly even if network drops. */ }
+    location.replace('/');
+  },
+  'open-publish-view':()=>{
+    if (dialog.open) dialog.close();
+    if (window.innerWidth > 768) {
+      navigate('publish');
+    } else {
+      openDraftPublish();
+    }
+  },
   'welcome-open':()=>openWelcomeModal(0),
   'welcome-slide':idx=>openWelcomeModal(Number(idx)),
   'welcome-dismiss':()=>{
@@ -2333,12 +2802,20 @@ const actions = {
     notify('已新建文章');
   },
   'topic-tab':tab=>{topicTab=tab;render();},
-  'article-filter':filter=>{articleFilter=filter;render();},
+  'article-filter':filter=>{
+    articleFilter=filter;
+    if (filter !== 'pushed' && filter !== 'all') justPushedDraftId = '';
+    render();
+  },
+  'dismiss-pushed-banner':()=>{
+    justPushedDraftId = '';
+    render();
+  },
   'article-ready':id=>{
     const draft=state.drafts.find(item=>item.id===id);
     if (!draft || articleStage(draft)!=='writing') return;
     draft.readyAt=Date.now();
-    persist();
+    persist({ immediate:true });
     if (!hasStorage) {
       delete draft.readyAt;
       notify('本机存储空间不足，状态未保存');
@@ -2349,15 +2826,71 @@ const actions = {
   },
   'article-push':id=>{
     const draft=state.drafts.find(item=>item.id===id);
-    if (draft && articleStage(draft)==='ready') openDraftPublish(draft,draft.mode==='free'?'free':'quick');
+    if (!draft) return;
+    state.active = draft.id;
+    if (window.innerWidth > 768) {
+      navigate('publish');
+    } else {
+      openDraftPublish(draft, draft.mode==='free'?'free':'quick');
+    }
   },
   'article-mark-published':markArticlePublished,
-  'column-edit':editColumn,
+  'column-edit':id=>editColumn(id),
+  'column-from-style':styleId=>editColumn('', styleId),
+  'wstyle-edit':id=>editWritingStyle(id),
+  'wstyle-apply-current':id=>{
+    applyWritingStyle(id, active());
+    render();
+  },
+  'wstyle-start-draft':id=>{
+    const ws = (state.writingStyles || []).find(item => item.id === id);
+    if (!ws) return;
+    const fresh = createDraft('新文章', '', [], styleFor(themes[0]));
+    applyWritingStyle(id, fresh, true);
+    aiStep = 'write';
+    aiDrawer = '';
+    createAndOpen(fresh, 'ai');
+    notify(`✦ 已引入写作风格「${ws.name}」新建文章`);
+  },
+  'wstyle-delete':id=>{
+    const target = (state.writingStyles || []).find(item => item.id === id);
+    if (!target || !window.confirm(`确定删除写作风格「${target.name}」？`)) return;
+    const previous = state.writingStyles || [];
+    state.writingStyles = previous.filter(item => item.id !== id);
+    for (const col of state.columns) {
+      if (col.writingStyleId === id) col.writingStyleId = '';
+    }
+    for (const d of state.drafts) {
+      if (d.writingStyleId === id) d.writingStyleId = '';
+    }
+    persist({ immediate:true });
+    if (!hasStorage) {
+      state.writingStyles = previous;
+      notify('本机存储空间不足，风格未删除');
+      return;
+    }
+    render();
+    notify(`已删除写作风格「${target.name}」`);
+  },
+  'column-apply-current':id=>{
+    applyColumn(id, active());
+    render();
+  },
+  'column-start-draft':id=>{
+    const col = state.columns.find(item => item.id === id);
+    if (!col) return;
+    const fresh = createDraft('新文章', '', [], styleFor(themes[0]));
+    applyColumn(id, fresh, true);
+    aiStep = 'write';
+    aiDrawer = '';
+    createAndOpen(fresh, 'ai');
+    notify(`已按栏目「${col.name}」新建文章`);
+  },
   'column-delete':id=>{
     if (!window.confirm('确定删除这个栏目预设？')) return;
     const previous=state.columns;
     state.columns=previous.filter(column=>column.id!==id);
-    persist();
+    persist({ immediate:true });
     if (!hasStorage) {
       state.columns=previous;
       notify('本机存储空间不足，栏目未删除');
@@ -2368,12 +2901,13 @@ const actions = {
     notify('已删除栏目预设');
   },
   'topic-edit':editTopic,
-  'topic-start':startTopic,
+  'topic-start':id=>startTopic(id, 'ai'),
+  'topic-start-md':id=>startTopic(id, 'quick'),
   'topic-delete':id=>{
     if (!window.confirm('确定删除这个选题？')) return;
     const previous=state.topics;
     state.topics=previous.filter(topic=>topic.id!==id);
-    persist();
+    persist({ immediate:true });
     if (!hasStorage) {
       state.topics=previous;
       notify('选题未删除，本机存储不可用');
@@ -2416,12 +2950,14 @@ const actions = {
   'ai-step':value=>{
     aiStep = value;
     aiDrawer = '';
+    aiDrawerExpanded = false;
     editingParaIndex = -1;
     render();
   },
   'ai-new-article':()=>{
     aiStep = 'write';
     aiDrawer = '';
+    aiDrawerExpanded = false;
     createAndOpen(createDraft('新文章', '', [], styleFor(themes[0])), 'ai');
     document.querySelector('#ai-source')?.focus();
   },
@@ -2434,30 +2970,72 @@ const actions = {
     render();
   },
   'ai-open-drawer':name=>{
-    aiDrawer = aiDrawer === name ? '' : name;
+    const next = aiDrawer === name ? '' : name;
+    aiDrawer = next;
+    aiDrawerError = null;
+    if (!next) aiDrawerExpanded = false;
     editingParaIndex = -1;
     if (aiDrawer !== 'finish') copiedGuide = false;
-    render();
+    updateAiDrawerOnly();
   },
   'ai-close-drawer':()=>{
     aiDrawer = '';
+    aiDrawerError = null;
+    aiDrawerExpanded = false;
     editingParaIndex = -1;
-    render();
+    updateAiDrawerOnly();
+  },
+  'ai-toggle-drawer-expand':()=>{
+    aiDrawerExpanded = !aiDrawerExpanded;
+    const sheet = document.querySelector('.bottom-drawer');
+    if (sheet) {
+      sheet.classList.toggle('is-expanded', aiDrawerExpanded);
+      const btn = sheet.querySelector('.drawer-expand-btn span');
+      if (btn) btn.textContent = aiDrawerExpanded ? '半屏' : '展开';
+    } else {
+      updateAiDrawerOnly();
+    }
   },
   'ai-pick-paper':texture=>{
     const draft = active();
     draft.quickStyle = { ...draft.quickStyle, paperTexture:texture };
     persist();
-    render();
+    updateAiPreview();
+    updateAiDrawerOnly();
+  },
+  'ai-pick-fontsize':sizeStr=>{
+    const size = Number(sizeStr) || 15;
+    const draft = active();
+    draft.quickStyle = { ...draft.quickStyle, size };
+    persist();
+    updateAiPreview();
+    updateAiDrawerOnly();
+  },
+  'ai-pick-lineheight':lineStr=>{
+    const line = Number(lineStr) || 1.75;
+    const draft = active();
+    draft.quickStyle = { ...draft.quickStyle, line };
+    persist();
+    updateAiPreview();
+    updateAiDrawerOnly();
   },
   'ai-open-para':idx=>{
+    aiDrawer = 'edit';
     editingParaIndex = Number(idx);
-    render();
-    document.querySelector('#para-inline-input')?.focus();
+    updateAiDrawerOnly();
+    const inputEl = document.querySelector('#para-inline-input');
+    if (inputEl) {
+      const drawerBody = inputEl.closest('.drawer-body');
+      const cardEl = inputEl.closest('.para-card');
+      if (drawerBody && cardEl) {
+        drawerBody.scrollTop = Math.max(0, cardEl.offsetTop - drawerBody.offsetTop - 16);
+      }
+      inputEl.focus({ preventScroll: true });
+    }
   },
   'ai-cancel-para':()=>{
     editingParaIndex = -1;
-    render();
+    updateAiDrawerOnly();
   },
   'ai-save-para':idxStr=>{
     const inputEl = document.querySelector('#para-inline-input');
@@ -2479,35 +3057,68 @@ const actions = {
     notify('段落已更新');
   },
   'ai-fill-revise':text=>{
+    reviseDraftText = text;
     const el = document.querySelector('#ai-revise-input');
     if (el) { el.value = text; el.focus(); }
+  },
+  'ai-revise-cat':catId=>{
+    const el = document.querySelector('#ai-revise-input');
+    if (el) reviseDraftText = el.value;
+    reviseCategory = catId || 'voice';
+    updateAiDrawerOnly();
+  },
+  'ai-toggle-revise-item':promptClause=>{
+    const el = document.querySelector('#ai-revise-input');
+    const current = (el ? el.value : reviseDraftText).trim();
+    const parts = current ? current.split(/\s*[；;]\s*/).filter(Boolean) : [];
+    const idx = parts.indexOf(promptClause);
+    if (idx >= 0) parts.splice(idx, 1);
+    else parts.push(promptClause);
+    reviseDraftText = parts.join('；');
+    updateAiDrawerOnly();
+  },
+  'ai-clear-revise':()=>{
+    reviseDraftText = '';
+    updateAiDrawerOnly();
   },
   'ai-run-revise':async()=>{
     if (aiBusy) return;
     const el = document.querySelector('#ai-revise-input');
-    const req = el?.value.trim() || '';
-    if (!req) { notify('请先写一句调整要求'); el?.focus(); return; }
-    if (!modelStatus.textConfigured) {
-      openSettings({ showDialog, button });
-      notify('请先连接 AI 模型以使用一句话调整功能');
+    if (el) reviseDraftText = el.value;
+    const req = reviseDraftText.trim();
+    const draft = active();
+    const activeWs = (state.writingStyles || []).find(ws => ws.id === draft.writingStyleId);
+    if (!req && !activeWs) {
+      notify('请点选上方任意调稿方向、输入调整要求，或选择一套写作风格');
+      el?.focus();
       return;
     }
-    const draft = active();
-    aiBusy = { kind:'format', message:'正在按要求调整…' };
+    if (!modelStatus.textConfigured) {
+      openSettings({ showDialog, button });
+      notify('请先连接 AI 模型以使用调稿与风格润色功能');
+      return;
+    }
+    const fullDirection = [
+      activeWs ? buildWritingStyleDirective(activeWs) : '',
+      req || (activeWs ? '保持全文核心事实、原有配图与章节逻辑不变，按上述指定写作风格重写全文的语感、开篇、句段节奏并去除AI腔套话。' : ''),
+    ].filter(Boolean).join('\n\n');
+    aiDrawerError = null;
+    aiBusy = { kind:'format', message: activeWs ? `正在按「${activeWs.name}」文风与要求调整全文…` : '正在调用文字模型按要求调整全文…' };
     render();
     try {
-      const data = await requestAI('format', { source:draft.markdown, direction:req, mode:'revise' });
+      const data = await requestAI('format', { source:draft.markdown, direction:fullDirection, mode:'revise' }, { action:'AI 多维调稿与风格润色' });
       if (data.markdown?.trim()) {
         draft.previousMarkdown = draft.markdown;
         draft.markdown = data.markdown;
         draft.title = extractArticleTitle(data.markdown, draft.title);
         if (draft.blocks.length) draft.blocks = toBlocks(data.markdown);
+        reviseDraftText = '';
         aiDrawer = '';
         persist();
-        notify('已按要求调整，不满意可在「再调整」里撤回');
+        notify('✓ 已完成调稿！如不满意可在「再调整」里一键撤回');
       }
     } catch (error) {
-      notify(error.message || '调整失败，请重试');
+      aiDrawerError = normalizeAiError(error, { action:'AI 多维调稿与风格润色' });
     } finally {
       aiBusy = null;
       render();
@@ -2537,6 +3148,7 @@ const actions = {
     clearInterval(genTimer);
     aiBusy = null;
     genError = '';
+    genErrorDiag = null;
     aiStep = 'write';
     render();
   },
@@ -2595,7 +3207,8 @@ const actions = {
     const draft = active();
     draft.quickStyle = applyThemeToStyle(draft.quickStyle, template.style);
     persist();
-    render();
+    updateAiPreview();
+    updateAiDrawerOnly();
     notify('已固定为「' + template.name + '」样式');
   },
   'ai-select-ip':id=>{
@@ -2626,6 +3239,40 @@ const actions = {
     render();
   },
   'ai-create-ip':()=>openIpStudio({ profileOnly:true, returnToAi:true }),
+  'ip-avatar-mode':mode=>{
+    if (!studio?.profileOnly || studio.busy) return;
+    studio.avatarMode = mode === 'ai' ? 'ai' : 'direct';
+    studio.errorDiag = null;
+    renderIpStudio();
+  },
+  'ip-board-mode':mode=>{
+    if (!studio?.profileOnly || studio.busy) return;
+    studio.boardMode = ['upload', 'from-avatar', 'from-reference'].includes(mode) ? mode : 'from-avatar';
+    studio.boardErrorDiag = null;
+    renderIpStudio();
+  },
+  'ip-board-clear':()=>{
+    if (!studio?.profileOnly || studio.busy) return;
+    delete studio.boardDrafts[studio.boardStyle];
+    studio.illustrationScheme = null;
+    studio.boardMessage = '已移除自定义画板，保存后将默认沿用 IP 头像画风。';
+    renderIpStudio();
+  },
+  'ip-pick-avatar-candidate':src=>{
+    if (!studio?.profileOnly || studio.busy || !src) return;
+    studio.ip.image = src;
+    renderIpStudio();
+    studioMessage('✓ 已切换当前主头像版本。');
+  },
+  'ip-extract-dna':extractProfilePhotoDna,
+  'ip-save-direct':saveStudioProfile,
+  'ip-creator-step':step=>creatorStep(step),
+  'ip-pick-paper-color':hex=>{
+    if (!studio?.profileOnly || studio.busy || !/^#[0-9a-f]{6}$/i.test(hex)) return;
+    studio.customSchemePicked = true;
+    studio.articleStyle.colors = { ...studio.articleStyle.colors, paper: hex.toLowerCase() };
+    renderIpStudio();
+  },
   'ip-source-mode':mode=>{
     if (!studio?.profileOnly || studio.busy) return;
     studio.ip.sourceMode = mode === 'virtual' ? 'virtual' : 'photo';
@@ -2638,18 +3285,25 @@ const actions = {
     if (!choice) return;
     studio.customSchemePicked = true;
     studio.articleStyle.colors = structuredClone(choice.colors);
-    refreshLiveIpCard();
+    if (studio.creatorStep === 2) renderIpStudio();
+    else refreshLiveIpCard();
   },
   'ip-placement-pick':value=>{
     if (!studio?.profileOnly || studio.busy) return;
     const [type,id]=value.split(':');
-    const options=type==='header' ? ipHeaders : type==='footer' ? ipFooters : [];
-    if (!options.some(([key])=>key===id)) return;
-    if (type==='header') Object.assign(studio.ip,{header:true,headerLayout:id});
-    else studio.ip=ipWithFooterLayout(studio.ip,id);
+    if (type === 'header') {
+      if (id === 'none') {
+        studio.ip.header = false;
+      } else if (ipHeaders.some(([key]) => key === id)) {
+        Object.assign(studio.ip, { header: true, headerLayout: id });
+      } else return;
+    } else if (type === 'footer') {
+      if (id === 'none' || ipFooters.some(([key]) => key === id)) {
+        studio.ip = ipWithFooterLayout(studio.ip, id);
+      } else return;
+    } else return;
     studio.placementPickerOpen=true;
-    if (studio.creatorStep===2) renderIpStudio();
-    else refreshLiveIpCard();
+    renderIpStudio();
     dialog.querySelector('[data-action="ip-placement-pick"][aria-pressed="true"][data-value="'+CSS.escape(value)+'"]')?.focus({preventScroll:true});
   },
   'ip-export-card':async id=>{
@@ -2677,11 +3331,14 @@ const actions = {
   },
   'ai-plan-shots':async()=>{
     if (aiBusy) return;
+    aiDrawerError = null;
     aiBusy = { kind:'plan', message:'正在分析文章章节并规划配图位置…' };
     render();
     try {
       const shots = await planDraftIllustrations(active());
       if (shots.length) notify('已规划 ' + shots.length + ' 处配图位置');
+    } catch (error) {
+      aiDrawerError = normalizeAiError(error, { action:'规划文章配图位置' });
     } finally {
       aiBusy = null;
       render();
@@ -2690,15 +3347,18 @@ const actions = {
   'ai-gen-shot':async id=>{
     if (aiBusy) return;
     const draft = active();
-    aiBusy = { kind:'shot', message:'正在生成配图并插入对应段落…' };
+    aiDrawerError = null;
+    aiBusy = { kind:'shot', shotId:id, message:'正在调用生图模型绘制并插入对应段落…' };
     render();
     let ok = false;
     try {
       ok = await generateOneDraftShot(id, draft);
       if (ok) {
         aiDrawer = '';
-        notify('配图已落进正文对应位置');
+        notify('✓ 配图已落进正文对应位置');
       }
+    } catch (error) {
+      aiDrawerError = normalizeAiError(error, { action:'生成单张文章配图' });
     } finally {
       aiBusy = null;
       render();
@@ -2709,6 +3369,7 @@ const actions = {
     if (aiBusy) return;
     const draft = active();
     if (!draft.markdown.trim()) { notify('请先生成或输入文章正文'); return; }
+    aiDrawerError = null;
     aiBusy = { kind:'all', message:'正在规划本文配图位置…' };
     render();
     let lastPlacedId = '';
@@ -2723,14 +3384,14 @@ const actions = {
       }
       if (!modelStatus.imageConfigured) {
         openSettings({ showDialog, button });
-        notify('已规划 ' + shots.length + ' 处配图位置；填写百炼 API Key 后可一键生图落位');
+        notify('已规划 ' + shots.length + ' 处配图位置；配置图像 API Key 后可一键生图落位');
         return;
       }
       const pendingShots = drawableShots.filter(s => !s.image);
       const targets = pendingShots.length ? pendingShots : drawableShots;
       let done = 0;
       for (const [idx, shot] of targets.entries()) {
-        aiBusy = { kind:'all', message:`正在生成第 ${idx + 1}/${targets.length} 张配图并落入「${shot.heading}」…` };
+        aiBusy = { kind:'all', shotId:shot.id, message:`正在绘制第 ${idx + 1}/${targets.length} 张配图并落入「${shot.heading}」…` };
         render();
         const ok = await generateOneDraftShot(shot.id, draft);
         if (!ok) break;
@@ -2739,8 +3400,10 @@ const actions = {
       }
       if (done) {
         aiDrawer = '';
-        notify(`已完成 ${done} 张配图，并自动落入正文对应位置`);
+        notify(`✓ 已完成 ${done} 张配图，并自动落入正文对应位置`);
       }
+    } catch (error) {
+      aiDrawerError = normalizeAiError(error, { action:'批量生成文章配图' });
     } finally {
       aiBusy = null;
       render();
@@ -2781,7 +3444,7 @@ const actions = {
   'ip-studio-new':()=>openIpStudio({profileOnly:true}),
   'ip-studio-open':value=>openIpStudio({profile:lookupCharacter(value),profileOnly:true}),
   'ip-creator-card':()=>creatorStep(1),
-  'ip-creator-board':()=>creatorStep(2),
+  'ip-creator-board':()=>creatorStep(3),
   'ip-board-remove-reference':()=>{
     if (!studio?.profileOnly || studio.busy) return;
     studio.boardReference='';
@@ -3037,9 +3700,43 @@ const actions = {
   png:()=>exportAs('png'),
 };
 
+const scheduleQuickPreview = createRafScheduler(() => updateQuick());
+const scheduleBlocksPreview = createRafScheduler(() => renderBlocks());
+const scheduleStylePreview = createRafScheduler(() => {
+  if (view === 'quick') updateQuick();
+  if (view === 'free') renderBlocks();
+});
+
+document.addEventListener('submit', event => {
+  const form = event.target;
+  if (form.id !== 'topic-quick-form') return;
+  event.preventDefault();
+  try {
+    const values = parseTopic(new FormData(form));
+    const previous = state.topics;
+    state.topics = [{ id: crypto.randomUUID(), ...values }, ...previous];
+    persist({ immediate: true });
+    if (!hasStorage) {
+      state.topics = previous;
+      notify('本机存储空间不足，选题未保存');
+      return;
+    }
+    form.reset();
+    render();
+    notify('✓ 已记入选题库');
+  } catch (error) {
+    notify(error.message || '选题未能保存');
+  }
+});
+
 document.addEventListener('click',async event=>{
   const nav = event.target.closest('[data-nav]');
-  if (nav && !event.metaKey && !event.ctrlKey) { event.preventDefault(); navigate(nav.dataset.nav); return; }
+  if (nav && !event.metaKey && !event.ctrlKey) {
+    event.preventDefault();
+    if (dialog.open) dialog.close();
+    navigate(nav.dataset.nav);
+    return;
+  }
   const backdrop = event.target.closest('[data-action-backdrop]');
   if (backdrop) { actions[backdrop.dataset.actionBackdrop]?.(); return; }
   const cardAction = event.target.closest('[data-action-card]');
@@ -3050,6 +3747,11 @@ document.addEventListener('click',async event=>{
   if (control) {
     try { await actions[control.dataset.action]?.(control.dataset.value); }
     catch (error) { notify(error.message || '操作失败，请重试。'); }
+    return;
+  }
+  const previewPara = event.target.closest('#ai-preview [data-para-idx]');
+  if (previewPara && !event.target.closest('a, button')) {
+    actions['ai-open-para'](previewPara.dataset.paraIdx);
     return;
   }
   const row = event.target.closest('.canvas-block');
@@ -3075,10 +3777,13 @@ document.addEventListener('input',event=>{
     active().aiInstruction = input.value;
     persist();
   }
+  if (input.id==='ai-revise-input') {
+    reviseDraftText = input.value;
+  }
   if (input.id==='markdown') {
     active().markdown = input.value;
     active().updatedAt = Date.now();
-    updateQuick();
+    scheduleQuickPreview();
     persist();
   }
   if (input.id==='block-editor') {
@@ -3092,19 +3797,38 @@ document.addEventListener('input',event=>{
     }
     block.markdown = input.value;
     active().updatedAt = Date.now();
-    renderBlocks();
+    scheduleBlocksPreview();
     persist();
   }
   if (input.dataset.setting) {
     currentStyle()[input.dataset.setting] = Number(input.value);
     const counter = input.parentElement.querySelector('output');
     counter.value = input.value + counter.value.replace(/^[\d.]+/,'');
-    updateStyling();
+    scheduleStylePreview();
+    persist();
   }
   if (studio?.profileOnly && input.hasAttribute('data-ip-board-direction')) {
     studio.boardDirection=input.value;
-    const save=dialog.querySelector('[data-action="ip-illustration-confirm"]');
-    if (save) save.disabled=studio.busy || boardHasPendingInputs(studio);
+    const activeBoard = studio.boardDrafts?.[studio.boardStyle];
+    if (activeBoard?.uploadedDirect) activeBoard.direction = input.value.trim();
+  }
+  if (studio?.profileOnly && input.dataset.ipColorPicker) {
+    const role = input.dataset.ipColorPicker;
+    studio.customSchemePicked = true;
+    studio.articleStyle.colors = deriveCustomBrandColors(studio.articleStyle.colors, role, input.value);
+    const hexInput = dialog.querySelector(`[data-ip-color-hex="${role}"]`);
+    if (hexInput) hexInput.value = input.value.toUpperCase();
+    dialog.querySelectorAll('.ip-scheme-pill.on').forEach(el => el.classList.remove('on'));
+    refreshLiveIpCard();
+  }
+  if (studio?.profileOnly && input.dataset.ipColorHex && /^#[0-9a-f]{6}$/i.test(input.value)) {
+    const role = input.dataset.ipColorHex;
+    studio.customSchemePicked = true;
+    studio.articleStyle.colors = deriveCustomBrandColors(studio.articleStyle.colors, role, input.value);
+    const pickerInput = dialog.querySelector(`[data-ip-color-picker="${role}"]`);
+    if (pickerInput) pickerInput.value = input.value.toLowerCase();
+    dialog.querySelectorAll('.ip-scheme-pill.on').forEach(el => el.classList.remove('on'));
+    refreshLiveIpCard();
   }
   if (studio?.profileOnly && input.dataset.ipProjectField) {
     const key=input.dataset.ipProjectField;
@@ -3196,6 +3920,16 @@ document.addEventListener('input',event=>{
   if (input.hasAttribute('data-lab-ending') && lab) { lab.style.ending=input.value; drawLabPreview(); }
   if (input.dataset.filter==='material') { materialFilter.search = input.value; renderMaterials(); }
   if (input.dataset.filter==='template') { templateFilter.query = input.value; renderTemplates(); }
+  if (input.dataset.filter==='topic') {
+    topicQuery = input.value;
+    const results = document.querySelector('#topics-results');
+    if (results) results.innerHTML = renderTopicsResults({ topics: state.topics, drafts: state.drafts, columns: state.columns, tab: topicTab, query: topicQuery });
+  }
+  if (input.dataset.filter==='article') {
+    articleQuery = input.value;
+    const results = document.querySelector('#articles-results');
+    if (results) results.innerHTML = renderArticlesResults(state.drafts, state.active, allTemplates(), articleFilter, { query: articleQuery, sort: articleSort });
+  }
 });
 document.addEventListener('change',event=>{
   const input = event.target;
@@ -3218,6 +3952,11 @@ document.addEventListener('change',event=>{
       })();
     }
   }
+  if (input.dataset.actionCheck === 'ip-toggle-board-avatar' && studio?.profileOnly && !studio.busy) {
+    studio.boardIncludeAvatar = Boolean(input.checked);
+    renderIpStudio();
+    return;
+  }
   if (input.hasAttribute('data-avatar-reference-choice') && studio?.profileOnly && !studio.busy) {
     studio.avatarReferenceChoice=input.value;
     renderIpStudio();
@@ -3231,7 +3970,15 @@ document.addEventListener('change',event=>{
     dialog.querySelector('[data-ip-illustration-style]:checked')?.focus({preventScroll:true});
   }
   if (input.hasAttribute('data-sync')) sync = input.checked;
-  if (input.hasAttribute('data-column-apply')) applyColumn(input.value);
+  if (input.hasAttribute('data-wstyle-apply')) {
+    applyWritingStyle(input.value);
+    if (aiDrawer === 'revise') updateAiDrawerOnly();
+    else render();
+  }
+  if (input.hasAttribute('data-column-apply')) {
+    applyColumn(input.value);
+    render();
+  }
   if (input.hasAttribute('data-studio-picture-mode') && studio) {
     studio.ordinary=input.value==='ordinary';
     const profiles=reusableIps();
@@ -3282,6 +4029,11 @@ document.addEventListener('change',event=>{
   if (input.hasAttribute('data-ip-file') && input.files[0]) uploadLabIp(input.files[0]);
   if (input.dataset.filter==='purpose') { templateFilter.purpose = input.value; renderTemplates(); }
   if (input.dataset.filter==='order') { templateFilter.order = input.value; renderTemplates(); }
+  if (input.dataset.filter==='article-sort') {
+    articleSort = input.value;
+    const results = document.querySelector('#articles-results');
+    if (results) results.innerHTML = renderArticlesResults(state.drafts, state.active, allTemplates(), articleFilter, { query: articleQuery, sort: articleSort, justPushedId: justPushedDraftId });
+  }
   if (input.hasAttribute('data-palette-filter')) { lab.paletteFilter=input.value; renderLab(); }
   if (input.dataset.styleSelect) {
     const key = input.dataset.styleSelect;
@@ -3326,14 +4078,16 @@ document.addEventListener('paste',async event=>{
   if (dialog.open) return;
   if (event.target.id === 'ai-source') {
     const html = event.clipboardData?.getData('text/html') || '';
+    const plainFallback = event.clipboardData?.getData('text/plain') || '';
     if (/<(?:h[1-6]|blockquote|table|img|ul|ol|strong|b)\b/i.test(html)) {
-      const converted = htmlToMarkdown(html);
-      if (converted.trim()) {
-        event.preventDefault();
-        const box = event.target;
+      event.preventDefault();
+      const box = event.target;
+      const converted = (await htmlToMarkdown(html)).trim() || plainFallback;
+      if (converted) {
         box.setRangeText(converted, box.selectionStart, box.selectionEnd, 'end');
         active().aiSource = box.value;
-        persist();
+        active().updatedAt = Date.now();
+        box.dispatchEvent(new Event('input', { bubbles: true }));
       }
     }
     return;
@@ -3344,7 +4098,10 @@ document.addEventListener('paste',async event=>{
   if (file && (view==='free' || inEditor)) {
     event.preventDefault();
     const selection = view==='quick' ? [event.target.selectionStart,event.target.selectionEnd] : null;
-    try { insertImage(await readImage(file),'粘贴图片',selection); }
+    try {
+      const src = await persistImageUrl(await readImage(file), { draftId: active().id, kind: 'upload', name: '粘贴图片' });
+      insertImage(src, '粘贴图片', selection);
+    }
     catch (error) { notify(error.message); }
     return;
   }
@@ -3392,13 +4149,66 @@ document.addEventListener('keydown',event=>{
   else actions.undo();
 });
 
+installDiagnosticCopyHandler(notify);
+document.addEventListener('error', event => {
+  const img = event.target;
+  if (img?.tagName === 'IMG' && img.hasAttribute('data-example-img')) {
+    img.closest('.ip-example-media')?.classList.add('is-fallback');
+  }
+}, true);
+
 dialog.addEventListener('close', () => refreshModelStatus());
+attachSheetGestures({
+  dialog,
+  onCloseDrawer: () => {
+    if (aiDrawer) actions['ai-close-drawer']();
+  },
+});
+
+window.addEventListener('resize', createRafScheduler(() => {
+  if (view === 'me') render();
+}));
+
+if (workspaceId) {
+  state.cloudCheckpoint ??= { revision:null, pending:false };
+  cloudSync = createWorkspaceSync({
+    workspaceId,
+    checkpoint:state.cloudCheckpoint,
+    contents:() => ({ drafts:state.drafts, topics:state.topics, customIps:state.customIps || [] }),
+    apply:({ drafts, topics, customIps }) => {
+      const next = drafts.length ? drafts : [createDraft('未命名文章')];
+      state.drafts = next;
+      state.topics = topics;
+      if (Array.isArray(customIps)) state.customIps = customIps;
+      if (!next.some(draft => draft.id === state.active)) state.active = next[0].id;
+      aiStep = active().markdown ? 'preview' : 'write';
+      selected = null;
+      undo = [];
+      redo = [];
+      render();
+    },
+    persist:() => saveLocal({ immediate:true }),
+    status:(message, conflict = false) => {
+      cloudMessage = message;
+      cloudConflict = conflict;
+      showCloudStatus();
+    },
+  });
+  cloudMessage = '正在连接云端';
+  window.addEventListener('online', cloudSync.refresh);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && !dialog.open) void cloudSync.refresh();
+  });
+  setInterval(() => {
+    if (state.cloudCheckpoint.pending && document.visibilityState === 'visible') void cloudSync.refresh();
+  }, 20000);
+}
 render();
-persist();
+saveLocal({ immediate:true });
+void cloudSync?.refresh();
 refreshModelStatus();
 if (view==='ips' && new URLSearchParams(location.search).get('demo')==='1') {
   openIpStudio({isDemo:true}).catch(error=>notify(error.message));
-} else if (!state.welcomed && window.innerWidth <= 860) {
+} else if (!state.welcomed && window.innerWidth <= 768) {
   openWelcomeModal(0);
 }
-import { parseTopic, topicsPage, topicSource } from './topics.js';

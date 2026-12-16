@@ -1,6 +1,5 @@
 import { paperSurface } from './paper.js';
 import { marked } from 'marked';
-import TurndownService from 'turndown';
 import { defaults } from './catalog.js';
 import { colorsFor, partsFor } from './appearance.js';
 import { applyTypography, articleIdentity } from './typography.js';
@@ -13,11 +12,11 @@ export const esc = value => String(value ?? '').replace(/[&<>"']/g, char => (
   { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[char]
 ));
 export function safeUrl(value, image = false) {
-  const url = value.trim();
+  const url = String(value ?? '').trim();
   if (/^https?:\/\/[^\s]+$/i.test(url)) return url;
   if (image && /^data:image\/(png|jpe?g|webp|gif|avif|bmp);base64,[a-z0-9+/=]+$/i.test(url)) return url;
   if (image && /^\/api\/assets\/[a-f0-9-]{36}$/i.test(url)) return url;
-  if (image && /^\.?\/images\/[a-z0-9._/-]+$/i.test(url) && !url.includes('..')) return url;
+  if (image && /^\.?\/(?:images|brand|ip-style-examples|ip-portrait-styles|ip-footer-templates)\/[a-z0-9._/-]+$/i.test(url) && !url.includes('..')) return url;
   if (!image && /^(mailto:[^\s]+|#[\w-]+)$/i.test(url)) return url;
   return '';
 }
@@ -182,25 +181,34 @@ export function toBlocks(markdown) {
   });
 }
 
-const converter = new TurndownService({headingStyle:'atx', codeBlockStyle:'fenced', bulletListMarker:'-'});
-converter.addRule('strikethrough', {
-  filter:['del','s','strike'],
-  replacement: content => '~~' + content + '~~',
-});
-converter.addRule('table', {
-  filter:'table',
-  replacement: (_, node) => {
-    const rows = [...node.querySelectorAll('tr')].map(row => [...row.cells].map(cell => (
-      cell.textContent.trim().replace(/\s+/g, ' ').replace(/\|/g, '\\|')
-    )));
-    if (!rows.length) return '';
-    const columns = Math.max(...rows.map(row => row.length));
-    rows.splice(1, 0, Array(columns).fill('---'));
-    const lines = rows.map(row => '| ' + Array.from({ length:columns }, (_, index) => row[index] || '').join(' | ') + ' |');
-    return '\n\n' + lines.join('\n') + '\n\n';
-  },
-});
-export function htmlToMarkdown(html, baseUrl) {
+let converterPromise;
+async function getTurndown() {
+  converterPromise ??= import('turndown').then(({ default: TurndownService }) => {
+    const instance = new TurndownService({ headingStyle:'atx', codeBlockStyle:'fenced', bulletListMarker:'-' });
+    instance.addRule('strikethrough', {
+      filter:['del','s','strike'],
+      replacement: content => '~~' + content + '~~',
+    });
+    instance.addRule('table', {
+      filter:'table',
+      replacement: (_, node) => {
+        const rows = [...node.querySelectorAll('tr')].map(row => [...row.cells].map(cell => (
+          cell.textContent.trim().replace(/\s+/g, ' ').replace(/\|/g, '\\|')
+        )));
+        if (!rows.length) return '';
+        const columns = Math.max(...rows.map(row => row.length));
+        rows.splice(1, 0, Array(columns).fill('---'));
+        const lines = rows.map(row => '| ' + Array.from({ length:columns }, (_, index) => row[index] || '').join(' | ') + ' |');
+        return '\n\n' + lines.join('\n') + '\n\n';
+      },
+    });
+    return instance;
+  });
+  return converterPromise;
+}
+
+export async function htmlToMarkdown(html, baseUrl) {
+  const converter = await getTurndown();
   const inert = new DOMParser().parseFromString(html, 'text/html');
   const main = inert.querySelector('article') || inert.querySelector('main') || inert.body;
   return converter.turndown(sanitizeHtml(main.innerHTML,baseUrl).innerHTML);

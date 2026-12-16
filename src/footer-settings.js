@@ -1,4 +1,5 @@
 import './footer-settings.css';
+import { renderAiLoadingBanner, renderDiagnosticErrorCard } from './ai-diagnostics.js';
 import { colorsFor } from './appearance.js';
 import { esc } from './document.js';
 import { requestAI } from './format-ui.js';
@@ -75,7 +76,7 @@ export function openFooterSettings({
         <h3 id="footer-preview-label">文末预览</h3><div data-footer-preview></div>
       </section>
     </div>
-    <p class="hint" role="status" data-footer-status></p>
+    <div role="status" data-footer-status></div>
     <div class="dialog-actions wrap">
       ${button('close','取消',{classes:'btn'})}
       <button type="button" class="btn" data-footer-ai>AI 推荐文案</button>
@@ -99,6 +100,9 @@ export function openFooterSettings({
   const colors=colorsFor(style);
   let lastLayout=selected;
   let lastThumbImage;
+  const setFooterStatus = text => {
+    status.innerHTML = text ? `<p class="hint">${esc(text)}</p>` : '';
+  };
   Object.assign(preview.style,paperSurface(style.paperTexture,colors));
   fields.layout.value=selected;
 
@@ -188,7 +192,7 @@ export function openFooterSettings({
     copy[lastLayout]={footerTitle:fields.title.value,cta:fields.body.value};
     lastLayout=fields.layout.value;
     fillCopy(lastLayout);
-    status.textContent='';
+    setFooterStatus('');
     refresh();
   });
   for (const name of ['title','body','author','bio','alt']) fields[name].addEventListener('input',refresh);
@@ -197,14 +201,14 @@ export function openFooterSettings({
     if (!fields.asset.value || !item) return;
     image=item.src;
     fields.alt.value=item.name || '';
-    status.textContent='已选择配图库中的图片。';
+    setFooterStatus('已选择配图库中的图片。');
     refresh();
   });
   fields.file.addEventListener('change',async ()=>{
     const file=fields.file.files[0];
     if (!file || busy) return;
     busy=true;
-    status.textContent='正在保存图片…';
+    status.innerHTML=renderAiLoadingBanner('正在压缩并保存图片…','');
     refresh();
     try {
       const inline=await fitStudioImage(file);
@@ -214,9 +218,9 @@ export function openFooterSettings({
       image=stored;
       fields.alt.value=name;
       if (fields.asset) fields.asset.value='';
-      status.textContent='图片已就绪。';
+      setFooterStatus('✓ 图片已就绪。');
     } catch(error) {
-      if (isOpen()) status.textContent=error.message;
+      if (isOpen()) status.innerHTML=renderDiagnosticErrorCard(error,{compact:true,action:'上传文末图片'});
     } finally {
       busy=false;
       if (isOpen()) {
@@ -229,12 +233,12 @@ export function openFooterSettings({
     image='';
     fields.alt.value='';
     if (fields.asset) fields.asset.value='';
-    status.textContent='';
+    setFooterStatus('');
     refresh();
   });
   removePoster.addEventListener('click',()=>{
     poster='';
-    status.textContent='';
+    setFooterStatus('');
     refresh();
   });
   generatePoster.addEventListener('click',async()=>{
@@ -243,15 +247,15 @@ export function openFooterSettings({
     const footer=collect();
     const controls=[...form.querySelectorAll('input:not(:disabled),textarea:not(:disabled),select:not(:disabled)')];
     controls.forEach(control=>{control.disabled=true;});
-    status.textContent='正在生成整张关注星标海报…';
+    status.innerHTML=renderAiLoadingBanner('正在结合你的 IP 绘制关注星标海报…','预计需要 18–35 秒，请稍候…');
     refresh();
     try {
       const {image:generated,warning}=await generateStarPoster(footer,colors,{draftId,characterStyle:ip.style});
       if (!isOpen()) return;
       poster=generated;
-      status.textContent=warning || '海报已生成，可以应用到文章。';
+      setFooterStatus(warning || '✓ 海报已生成，可以应用到文章。');
     } catch(error) {
-      if (isOpen()) status.textContent=error.message;
+      if (isOpen()) status.innerHTML=renderDiagnosticErrorCard(error,{compact:true,action:'AI 生成星标海报'});
     } finally {
       busy=false;
       if (isOpen()) {
@@ -266,21 +270,21 @@ export function openFooterSettings({
     const originalTitle=fields.title.value;
     const originalBody=fields.body.value;
     busy=true;
-    status.textContent='正在按文章内容推荐文末文案…';
+    status.innerHTML=renderAiLoadingBanner('正在按文章内容推荐文末文案…','预计 5–12 秒…');
     refresh();
     try {
       const {footer}=await requestAI('format',{
         mode:'footer',source,context:{layout:footerLayout,author:footerAuthor,bio:footerBio},
-      });
+      },{action:'AI 推荐文末文案'});
       if (!isOpen() || fields.layout.value!==footerLayout) return;
       if (!footer || (typeof footer.title!=='string' && typeof footer.body!=='string')) {
         throw new Error('模型没有返回可用的文末文案，请重试。');
       }
       if (fields.title.value===originalTitle && typeof footer.title==='string') fields.title.value=footer.title.slice(0,80);
       if (fields.body.value===originalBody && typeof footer.body==='string') fields.body.value=footer.body.slice(0,300);
-      status.textContent='已填入推荐文案，可以修改后应用。';
+      setFooterStatus('✓ 已填入推荐文案，可以修改后应用。');
     } catch(error) {
-      if (isOpen()) status.textContent=error.message;
+      if (isOpen()) status.innerHTML=renderDiagnosticErrorCard(error,{compact:true,action:'AI 推荐文末文案'});
     } finally {
       busy=false;
       if (isOpen()) refresh();
@@ -291,7 +295,7 @@ export function openFooterSettings({
     if (busy) return;
     const footer=collect();
     if (footer.footerLayout==='image' && !footer.footerImage) {
-      status.textContent='请先选择或上传一张文末图片。';
+      setFooterStatus('请先选择或上传一张文末图片。');
       return;
     }
     copy[footer.footerLayout]={footerTitle:footer.footerTitle,cta:footer.cta};

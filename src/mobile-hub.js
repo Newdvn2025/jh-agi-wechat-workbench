@@ -1,8 +1,9 @@
 import { colorsFor } from './appearance.js';
+import { pageHeader } from './app-shell.js';
 import { esc, safeUrl } from './document.js';
 import { renderIpPanoramaHtml } from './ip-card.js';
 import { confirmedIllustrationScheme } from './ip-illustration-scheme.js';
-import { button, icon } from './ui.js';
+import { button, empty, icon } from './ui.js';
 
 const onboardingSlides = [
   {
@@ -69,21 +70,55 @@ export function welcomeModalBody(slideIndex = 0) {
   </div>`;
 }
 
-export function readinessCard(modelStatus, expanded = false) {
-  const aiReady = modelStatus.textConfigured && modelStatus.imageConfigured;
+export function readinessCard(modelStatus, expanded = false, { isOnline = false, balance = null } = {}) {
+  const aiReady = isOnline ? true : (modelStatus.textConfigured && modelStatus.imageConfigured);
   const wechatReady = Boolean(modelStatus.wechatConfigured);
+  const pointsText = isOnline && typeof balance === 'number' ? ` · ${balance}点` : '';
+
   if (!expanded) {
     return `<div class="ready-compact-card">
       <div class="ready-compact-tags">
         <span><i class="status-dot ok"></i>排版与流程图</span>
-        <span><i class="status-dot ${modelStatus.textConfigured ? 'ok' : ''}"></i>AI 写稿${modelStatus.textConfigured ? '' : ' · 待连'}</span>
-        <span><i class="status-dot ${modelStatus.imageConfigured ? 'ok' : ''}"></i>IP 配图${modelStatus.imageConfigured ? '' : ' · 待连'}</span>
+        <span><i class="status-dot ${aiReady ? 'ok' : ''}"></i>${isOnline ? `托管 AI 创作${pointsText}` : `AI 写稿与配图${aiReady ? '' : ' · 待连'}`}</span>
+        <span><i class="status-dot ${wechatReady ? 'ok' : ''}"></i>公众号草稿箱${wechatReady ? ' · 已连' : ' · 可选'}</span>
       </div>
-      ${aiReady
-        ? `<button type="button" class="text-btn" data-action="toggle-readiness">详情</button>`
-        : `<button type="button" class="ready-connect-link" data-action="toggle-readiness">准备说明 →</button>`}
+      ${isOnline
+        ? `<a class="ready-connect-link" href="./credits" data-nav="credits">${typeof balance === 'number' && balance < 10 ? '去充值 →' : '点数与渠道 →'}</a>`
+        : aiReady
+          ? `<button type="button" class="text-btn" data-action="toggle-readiness">详情</button>`
+          : `<button type="button" class="ready-connect-link" data-action="toggle-readiness">准备说明 →</button>`}
     </div>`;
   }
+
+  if (isOnline) {
+    return `<section class="readiness-card" aria-label="工作区能力状态">
+      <div class="readiness-head">
+        <div>
+          <strong>线上托管工作区 · 能力状态</strong>
+          <p>排版与流程图永久免费；平台已托管旗舰 AI 写稿与专属 IP 生图模型，无需自行填 Key。</p>
+        </div>
+        <button type="button" class="text-btn" data-action="toggle-readiness">收起</button>
+      </div>
+      <div class="readiness-list">
+        <div class="readiness-item">
+          <i class="status-dot ok"></i>
+          <div><strong>智能排版与流程图绘制</strong><small>粘入文字即可自动识别标题、引用与流程图（0 点免费）</small></div>
+          <span class="ready-state ok">免费可用</span>
+        </div>
+        <div class="readiness-item">
+          <i class="status-dot ok"></i>
+          <div><strong>托管 AI 写稿 / 润色 / 专属 IP 配图</strong><small>当前可用 ${typeof balance === 'number' ? balance : '—'} 点（写稿 5 点/次 · 生图 55 点/张）</small></div>
+          <a class="btn small" href="./credits" data-nav="credits">兑换点数</a>
+        </div>
+        <div class="readiness-item">
+          <i class="status-dot ${wechatReady ? 'ok' : ''}"></i>
+          <div><strong>直推微信公众号草稿箱</strong><small>${wechatReady ? '已连接公众号开发者凭据' : '可选绑定；未绑定也可一键复制富文本粘贴'}</small></div>
+          <a class="btn small" href="./wechat" data-nav="wechat">${wechatReady ? '连接设置' : '去绑定'}</a>
+        </div>
+      </div>
+    </section>`;
+  }
+
   return `<section class="readiness-card" aria-label="使用前准备检查">
     <div class="readiness-head">
       <div>
@@ -100,24 +135,22 @@ export function readinessCard(modelStatus, expanded = false) {
       </div>
       <div class="readiness-item">
         <i class="status-dot ${modelStatus.textConfigured ? 'ok' : ''}"></i>
-        <div><strong>AI 润色改稿 / 一句选题写全文</strong><small>${modelStatus.textConfigured ? '已连接 ' + esc(modelStatus.textModel || '文字模型') : '需要填写百炼 API Key（只需一次）'}</small></div>
+        <div><strong>AI 润色改稿 / 一句选题写全文</strong><small>${modelStatus.textConfigured ? '已连接 ' + esc(modelStatus.textModel || '文字模型') : '需要配置 OpenAI 兼容文本 API Key（只需一次）'}</small></div>
         ${modelStatus.textConfigured
           ? '<span class="ready-state ok">已连接</span>'
-          : button('model-settings', '去连接', { classes:'btn small' })}
+          : '<a class="btn small" href="./models" data-nav="models">去连接</a>'}
       </div>
       <div class="readiness-item">
         <i class="status-dot ${modelStatus.imageConfigured ? 'ok' : ''}"></i>
-        <div><strong>AI 个人 IP 与章节自动配图</strong><small>${modelStatus.imageConfigured ? '生图模型已就绪，配完自动落位' : '与写作共用同一把百炼 Key'}</small></div>
+        <div><strong>AI 个人 IP 与章节自动配图</strong><small>${modelStatus.imageConfigured ? '生图模型已就绪，配完自动落位' : '配置图像 API 后即可一键生图落位'}</small></div>
         ${modelStatus.imageConfigured
           ? '<span class="ready-state ok">已连接</span>'
-          : button('model-settings', '去连接', { classes:'btn small' })}
+          : '<a class="btn small" href="./models" data-nav="models">去连接</a>'}
       </div>
       <div class="readiness-item">
         <i class="status-dot ${wechatReady ? 'ok' : ''}"></i>
         <div><strong>直接推送到公众号草稿箱</strong><small>${wechatReady ? '已连接公众号凭据' : '可选；不连接也可一键复制到公众号粘贴'}</small></div>
-        ${wechatReady
-          ? '<span class="ready-state ok">已连接</span>'
-          : button('wechat-settings', '可选配置', { classes:'text-btn' })}
+        <a class="text-btn" href="./wechat" data-nav="wechat">${wechatReady ? '已连接' : '可选配置'}</a>
       </div>
     </div>
   </section>`;
@@ -144,8 +177,26 @@ export function articleStage(draft) {
   return draft.readyAt || draft.flowStep==='publish' ? 'ready' : 'writing';
 }
 
-export function articlesPage(drafts, activeId, allTemplates, filter) {
-  const cards = drafts.filter(d=>filter==='all' || articleStage(d)===filter).map(d => {
+export function renderArticlesResults(drafts, activeId, allTemplates, filter = 'all', { query = '', sort = 'recent', justPushedId = '' } = {}) {
+  const q = query.trim().toLowerCase();
+  const visible = drafts
+    .filter(d => filter === 'all' || articleStage(d) === filter)
+    .filter(d => !q || `${d.title} ${d.markdown || ''}`.toLowerCase().includes(q))
+    .slice()
+    .sort((a, b) => {
+      if (justPushedId) {
+        if (a.id === justPushedId) return -1;
+        if (b.id === justPushedId) return 1;
+      }
+      if (sort === 'words') {
+        const lenA = a.markdown.replace(/!\[[^\]]*\]\([^)]+\)/g, '').replace(/\s/g, '').length;
+        const lenB = b.markdown.replace(/!\[[^\]]*\]\([^)]+\)/g, '').replace(/\s/g, '').length;
+        return lenB - lenA;
+      }
+      return (b.updatedAt || 0) - (a.updatedAt || 0);
+    });
+
+  const cards = visible.map(d => {
     const stage = articleStage(d);
     const style = d.mode === 'free' ? d.freeStyle : d.quickStyle;
     const colors = colorsFor(style);
@@ -155,113 +206,211 @@ export function articlesPage(drafts, activeId, allTemplates, filter) {
     const ipName = d.illustrationPlan?.ipName || style.ip?.name || '';
     const chars = d.markdown.replace(/!\[[^\]]*\]\([^)]+\)/g, '').replace(/\s/g, '').length;
     const isCurrent = d.id === activeId;
-    return `<article class="article-card ${isCurrent ? 'is-current' : ''}">
+    const isJustPushed = Boolean(justPushedId && d.id === justPushedId);
+    const pushedTime = d.lastPushedAt ? new Date(d.lastPushedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) : '';
+    return `<article class="article-card ${isCurrent ? 'is-current' : ''} ${isJustPushed ? 'is-just-pushed' : ''}">
       <div class="article-card-bar" style="background:linear-gradient(90deg, ${colors.color} 0%, ${colors.accent} 100%)"></div>
       <div class="article-card-body" data-action-card="open-draft" data-value="${esc(d.id)}">
         <div class="article-card-top">
-          <h3>${esc(d.title)}</h3>
-          <span class="ip-badge">${articleStages[stage]}</span>
+          <h3>${esc(d.title)}${isJustPushed ? ' <small class="pushed-fresh-pill">✓ 刚刚推送成功</small>' : (isCurrent ? ' <small class="current-pill">当前活动</small>' : '')}</h3>
+          <span class="ip-badge stage-${stage}">${articleStages[stage]}</span>
         </div>
         <p class="article-card-excerpt">${esc(plainExcerpt(d.markdown))}</p>
         <div class="article-card-meta">
           <span><i class="ai-dot" style="background:${colors.color}"></i>${esc(themeName)}</span>
           <span>${chars} 字</span>
           ${ipName ? `<span>IP · ${esc(ipName)}</span>` : ''}
-          ${placed ? `<span class="placed-tag">已固定 ${placed} 张配图</span>` : ''}
+          ${placed ? `<span class="placed-tag">已嵌 ${placed} 图</span>` : ''}
+          ${stage === 'pushed' && pushedTime ? `<span>草稿箱已就绪 · ${esc(pushedTime)}</span>` : ''}
         </div>
       </div>
       <div class="article-card-foot">
-        ${button('open-draft', stage==='writing' ? '继续写' : '查看文章', { value:d.id, classes:isCurrent ? 'btn primary small' : 'btn small' })}
-        ${stage==='writing' && (d.markdown.trim() || d.blocks.some(block=>block.markdown.trim())) ? button('article-ready','设为待推送',{value:d.id,classes:'btn small'}) : ''}
-        ${stage==='ready' ? button('article-push','去推送',{value:d.id,classes:'btn small'}) : ''}
-        ${stage==='pushed' ? button('article-mark-published','标记已发布',{value:d.id,classes:'btn small'}) : ''}
-        ${stage==='published' && safeUrl(d.publishedUrl || '') ? `<a class="btn small" href="${esc(safeUrl(d.publishedUrl))}" target="_blank" rel="noopener noreferrer">查看原文</a>` : ''}
-        ${button('delete-draft', '删除', { value:d.id, classes:'text-btn' })}
+        <div class="article-card-main-btns">
+          ${button('open-draft', stage === 'writing' ? '继续写稿' : '打开编辑', { value: d.id, classes: isCurrent ? 'btn primary small' : 'btn small' })}
+          ${stage === 'writing' && (d.markdown.trim() || d.blocks.some(block => block.markdown.trim())) ? button('article-ready', '设为待推送', { value: d.id, classes: 'btn small' }) : ''}
+          ${stage === 'ready' ? button('article-push', '去推送草稿箱', { value: d.id, glyph: 'send', classes: 'btn primary small' }) : ''}
+          ${stage === 'pushed' ? button('article-mark-published', '标记已发布', { value: d.id, classes: isJustPushed ? 'btn primary small' : 'btn small' }) : ''}
+          ${stage === 'published' && safeUrl(d.publishedUrl || '') ? `<a class="btn small" href="${esc(safeUrl(d.publishedUrl))}" target="_blank" rel="noopener noreferrer">查看原文 ↗</a>` : ''}
+        </div>
+        ${button('delete-draft', '', { glyph: 'trash', value: d.id, classes: 'icon-btn', title: '删除「' + d.title + '」' })}
       </div>
     </article>`;
   }).join('');
 
+  return cards
+    ? `<div class="articles-grid">${cards}</div>`
+    : empty(
+        q ? '没有匹配的文章' : '这个状态下还没有文章',
+        q ? '试试更短的关键词，或切换到「全部」状态查看。' : '点击右上角「新建文章」或从选题灵感一键展开写稿。',
+        button('new-draft', '新建第一篇文章', { glyph: 'plus', classes: 'btn primary small' })
+      );
+}
+
+export function articlesPage(drafts, activeId, allTemplates, filter = 'all', { query = '', sort = 'recent', justPushedId = '' } = {}) {
+  const stageCounts = { all: drafts.length, writing: 0, ready: 0, pushed: 0, published: 0 };
+  for (const d of drafts) {
+    const st = articleStage(d);
+    if (stageCounts[st] !== undefined) stageCounts[st] += 1;
+  }
+  const justPushedDraft = justPushedId ? drafts.find(d => d.id === justPushedId) : null;
+
   return `<div class="articles-hub hub-page">
-    ${backToMe()}
-    <div class="hub-head"><h1>我的文章</h1>${button('new-draft','新建文章',{glyph:'plus',classes:'btn primary'})}</div>
-    <div class="hub-tabs" aria-label="文章状态">
-      ${Object.entries({all:'全部',...articleStages}).map(([id,label])=>button('article-filter',label,
-        {value:id,classes:filter===id?'on':'',attrs:'aria-pressed="'+(filter===id)+'"'})).join('')}
+    ${pageHeader({
+      eyebrow: '02 / 稿件交付',
+      title: '我的文章',
+      intro: '按全生命周期管理草稿，每篇文章的排版主题、流程图与已固定配图均独立保存。',
+      actions: button('new-draft', '新建文章', { glyph: 'plus', classes: 'btn primary' }),
+    })}
+
+    ${justPushedDraft ? `<div class="pushed-success-banner" role="status">
+      <div class="pushed-success-copy">
+        <strong>✓ 《${esc(justPushedDraft.title)}》已成功推送至微信公众号草稿箱！</strong>
+        <small>你可以前往微信公众平台后台预览并群发，发布后可在下方卡片点击「标记已发布」。</small>
+      </div>
+      <button type="button" class="text-btn" data-action="dismiss-pushed-banner">知道了</button>
+    </div>` : ''}
+
+    <div class="wb-filter-toolbar">
+      <div class="hub-tabs" aria-label="文章状态">
+        ${Object.entries({ all: '全部', ...articleStages }).map(([id, label]) =>
+          button('article-filter', `${label} (${stageCounts[id] ?? 0})`, {
+            value: id,
+            classes: filter === id ? 'on' : '',
+            attrs: 'aria-pressed="' + (filter === id) + '"',
+          })
+        ).join('')}
+      </div>
+      <div class="wb-toolbar-right">
+        <label class="search wb-toolbar-search">
+          ${icon('search', 16)}
+          <input type="search" data-filter="article" value="${esc(query)}" placeholder="搜索标题或正文…" aria-label="搜索文章">
+        </label>
+        <select data-filter="article-sort" aria-label="文章排序">
+          <option value="recent" ${sort === 'recent' ? 'selected' : ''}>按最近修改</option>
+          <option value="words" ${sort === 'words' ? 'selected' : ''}>按字数最多</option>
+        </select>
+      </div>
     </div>
-    <div class="articles-grid">${cards || '<p class="hint">这个状态还没有文章。</p>'}</div>
+
+    <div id="articles-results">${renderArticlesResults(drafts, activeId, allTemplates, filter, { query, sort, justPushedId })}</div>
   </div>`;
 }
 
-export function backToMe() {
-  return '<a class="text-btn hub-back" href="./me" data-nav="me">← 返回我的</a>';
-}
+export function columnsPage({ columns = [], templates = [], customIps = [], activeColumnId = '' }) {
+  const cards = columns.map(col => {
+    const tpl = templates.find(t => t.id === col.themeId);
+    const ip = customIps.find(i => i.id === col.ipId);
+    const ipAvatar = ip ? safeUrl(ip.image || '', true) : '';
+    const isApplied = activeColumnId && activeColumnId === col.id;
+    return `<article class="wb-card column-recipe-card ${isApplied ? 'is-current' : ''}">
+      <div class="column-card-head">
+        <div>
+          <h3>${esc(col.name)}</h3>
+          ${col.audience ? `<p class="column-audience">读者：${esc(col.audience)}</p>` : '<p class="column-audience muted">未限定目标读者</p>'}
+        </div>
+        <div class="topic-card-tools">
+          ${button('column-edit', '', { glyph: 'edit', value: col.id, classes: 'icon-btn', title: '编辑栏目：' + col.name })}
+          ${button('column-delete', '', { glyph: 'trash', value: col.id, classes: 'icon-btn', title: '删除栏目：' + col.name })}
+        </div>
+      </div>
 
-export function myPage() {
-  const entries=[['articles','articles','folder','我的文章'],['columns','columns','layers','栏目预设'],['ips','ip-plaza','user','我的 IP']];
-  return `<section class="hub-page my-hub">
-    <div class="hub-head"><h1>我的</h1></div>
-    <div class="my-menu">
-      ${entries.map(([id,url,glyph,label])=>`<a class="my-menu-row" href="./${url}" data-nav="${id}">${icon(glyph,20)}<strong>${label}</strong>${icon(glyph==='user'?'arrow':'arrow',16)}</a>`).join('')}
-      ${button('model-settings','设置',{glyph:'settings',classes:'my-menu-row'})}
-    </div>
-    <a class="text-btn hub-back" href="./templates" data-nav="templates">排版模板库</a>
+      ${col.structure ? `<div class="column-structure-box"><small>写作结构要求</small><p>${esc(col.structure)}</p></div>` : ''}
+
+      <div class="column-bindings">
+        <span class="column-bind-chip">
+          ${icon('palette', 13)}
+          <span>版式：${esc(tpl ? tpl.name : '沿用当前')}</span>
+        </span>
+        <span class="column-bind-chip">
+          ${ipAvatar ? `<img src="${esc(ipAvatar)}" alt="">` : icon('user', 13)}
+          <span>IP：${esc(ip ? ip.name : '不绑定固定角色')}</span>
+        </span>
+      </div>
+
+      ${col.ending ? `<p class="column-ending-preview">文末引导：「${esc(col.ending)}」</p>` : ''}
+
+      <div class="column-card-foot">
+        ${button('column-start-draft', '用此栏目写新文章', { value: col.id, glyph: 'spark', classes: 'btn primary small' })}
+        ${button('column-apply-current', isApplied ? '已套用当前稿' : '套用到当前稿', { value: col.id, classes: 'btn small' })}
+      </div>
+    </article>`;
+  }).join('');
+
+  return `<section class="hub-page columns-hub">
+    ${pageHeader({
+      eyebrow: '03 / 品牌资产',
+      title: '栏目预设',
+      intro: '为固定系列专栏保存一套「读者定位 + 写作结构 + 排版模板 + 默认 IP + 文末引导」，写新稿时一键套用。',
+      backNav: 'me',
+      backLabel: '返回我的',
+      actions: button('column-edit', '新建栏目配方', { glyph: 'plus', classes: 'btn primary' }),
+    })}
+
+    ${cards
+      ? `<div class="columns-grid">${cards}</div>`
+      : empty(
+          '还没有创建栏目预设',
+          '比如建立「AI 工具实测」「每周复盘手记」等固定栏目，写稿时无需每次重复挑模板和选 IP。',
+          button('column-edit', '创建第一个栏目预设', { glyph: 'plus', classes: 'btn primary small' })
+        )}
   </section>`;
 }
 
 export function ipHubPage({ profiles, example, activeIpId = '' }) {
   function showcaseCard(profile) {
     const selected = activeIpId === profile.id;
-    const scheme=confirmedIllustrationScheme(profile);
+    const scheme = confirmedIllustrationScheme(profile);
     return `<article class="ip-showcase-card ${selected ? 'is-selected' : ''}">
       ${renderIpPanoramaHtml(profile)}
       <div class="ip-showcase-actions">
-        ${button('ip-use-for-article', selected ? '当前文章使用中 · 去配图' : '套用到当前文章', { value:profile.id, classes:'btn primary small', glyph:'spark' })}
-        ${button('ip-export-card', '保存资产卡', { value:profile.id, classes:'btn small', glyph:'download' })}
-        ${button('ip-studio-open', '编辑 / 换色', { value:profile.id, classes:'btn small', glyph:'edit' })}
-        ${button('ip-illustration-open', scheme?.board ? '配图画板 · 已确认' : '设置文章配图画板', { value:profile.id, classes:'btn small', glyph:'image' })}
+        ${button('ip-use-for-article', selected ? '当前文章使用中 · 去配图' : '套用到当前文章', { value: profile.id, classes: 'btn primary small ip-use-main-btn', glyph: 'spark' })}
+        <div class="ip-showcase-sub-actions">
+          ${button('ip-illustration-open', scheme?.board ? '配图画板 ✓' : '配图画板', { value: profile.id, classes: 'btn small', glyph: 'image' })}
+          ${button('ip-studio-open', '编辑 / 换色', { value: profile.id, classes: 'btn small', glyph: 'edit' })}
+          ${button('ip-export-card', '存资产卡', { value: profile.id, classes: 'btn small', glyph: 'download' })}
+        </div>
       </div>
     </article>`;
   }
 
   return `<div class="me-hub hub-page">
-    ${backToMe()}
-    <div class="hub-head">
-      <div>
-        <h1>我的 IP</h1>
-        <p>传一张图或写一句角色描述，选画风、定标准色卡，自动生成个人 IP 数字资产全景卡并联动公众号全套排版与配图。</p>
-      </div>
-      ${button('ip-studio-new', '新建 IP', { glyph:'plus', classes:'btn primary' })}
-    </div>
+    ${pageHeader({
+      eyebrow: '03 / 品牌资产',
+      title: '我的 IP',
+      intro: '传一张图或写一句角色描述，选画风、定标准色卡，自动生成个人 IP 数字资产全景卡并联动公众号全套排版与配图。',
+      backNav: 'me',
+      backLabel: '返回我的',
+      actions: button('ip-studio-new', '新建 IP', { glyph: 'plus', classes: 'btn primary' }),
+    })}
 
     <section class="hub-section" aria-labelledby="personal-ip-heading">
       <div class="hub-section-head">
         <h2 id="personal-ip-heading">我的专属 IP 资产卡（${profiles.length}）</h2>
-        <small>套用到当前文章时会带入品牌配色、名片和已确认的配图方案。</small>
+        <small>套用到当前文章时会自动带入品牌标准四色、开篇/文末名片与已确认的配图方案。</small>
       </div>
       ${profiles.length ? `<div class="ip-showcase-list">
         ${profiles.map(showcaseCard).join('')}
-      </div>` : `<div class="ip-empty-hero">
+      </div>` : `<div class="ip-empty-hero wb-card">
         <div class="ip-empty-art"><div class="character-art" style="--char-x:0%;--char-y:0%;--char-bg:#e9bc59"></div></div>
         <h3>30 秒生成你的个人 IP 数字资产全景卡</h3>
         <p>用参考图或文字建立角色，保存资产卡后为它设置文章画风和配图样图。</p>
         <div class="ip-empty-btns">
-          ${button('ip-studio-new', '创建我的第一个 IP', { glyph:'plus', classes:'btn primary' })}
-          ${button('ip-demo', '先看官方示例效果', { value:example.id, classes:'btn' })}
+          ${button('ip-studio-new', '创建我的第一个 IP', { glyph: 'plus', classes: 'btn primary' })}
+          ${button('ip-demo', '先看官方示例效果', { value: example.id, classes: 'btn' })}
         </div>
       </div>`}
     </section>
 
     ${profiles.length ? `<section class="hub-section">
-      <div class="hub-section-head"><h2>官方参考 Demo</h2><small>了解 IP 如何与文章段落联动</small></div>
-      <div class="ip-demo-banner">
+      <div class="hub-section-head"><h2>官方参考 Demo</h2><small>了解 IP 如何与文章章节配图固定联动</small></div>
+      <div class="ip-demo-banner wb-card">
         <div class="ip-demo-thumb"><div class="character-art" style="--char-x:0%;--char-y:0%;--char-bg:#e9bc59"></div></div>
         <div class="ip-demo-info">
           <strong>${esc(example.name)}</strong>
           <p>${esc(example.note)}</p>
         </div>
-        ${button('ip-demo', '查看示例', { value:example.id, classes:'btn small' })}
+        ${button('ip-demo', '查看示例', { value: example.id, classes: 'btn small' })}
       </div>
     </section>` : ''}
-
   </div>`;
 }

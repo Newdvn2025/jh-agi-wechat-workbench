@@ -1,3 +1,4 @@
+import { renderAiLoadingBanner, renderDiagnosticErrorCard } from './ai-diagnostics.js';
 import { readableOn } from './appearance.js';
 import { esc, safeUrl } from './document.js';
 import { ipFooter, ipFooters, ipHeader, ipHeaders, ipWithFooterLayout } from './ip-placements.js';
@@ -44,6 +45,16 @@ export const IP_STYLES = [
     desc: '辨识度强，适合方法论拆解',
     avatarPrompt: '复古彩色几何扁平插画人物半身像，造型概括利落，鲜明色块对比与细腻纸纹，无文字或水印。',
     scenePrompt: '复古彩色扁平小剧场插画，几何造型利落，品牌主色与强调色鲜明对比，叙事动作清晰。',
+  },
+  {
+    id: '自定义画风',
+    label: '自由自定义画风',
+    example: '',
+    background: '干净通透、与主体对比清晰的浅色背景',
+    styleDna: '自由设定 · 专属风格',
+    desc: '完全按你的风格参考图或文字描述发挥',
+    avatarPrompt: '高辨识度个人 IP 角色半身主形象，构图干净利落，主体突出，无任何文字、标题或水印。',
+    scenePrompt: '风格统一的公众号编辑级正文插画，主体突出，留白充足，局部点缀品牌主色与强调色。',
   },
 ];
 
@@ -121,38 +132,80 @@ export function selectedAvatarReference(studio) {
     (options.find(option=>option.id===studio.avatarReferenceChoice) || options[0])?.src || '';
 }
 
-export const ipStyleExample = styleId => import.meta.env.BASE_URL + 'ip-style-examples/' + styleMetaFor(styleId).example;
+const basePrefix = () => (import.meta.env?.BASE_URL || '/').replace(/\/?$/, '/');
+
+export const ipStyleExample = styleId => {
+  const ex = styleMetaFor(styleId).example;
+  return ex ? `${basePrefix()}ip-style-examples/${ex}` : '';
+};
+
+export function renderExampleThumbHtml({ src = '', label = '', tag = '' } = {}) {
+  const cleanSrc = src ? safeUrl(src, true) || src : '';
+  return `<span class="ip-example-media ${cleanSrc ? '' : 'is-fallback'}">
+    ${cleanSrc ? `<img src="${esc(cleanSrc)}" alt="${esc(label)}" loading="lazy" decoding="async" data-example-img>` : ''}
+    <span class="ip-example-fallback" aria-hidden="true">
+      <em>${esc(tag || 'STYLE')}</em>
+      <b>${esc(label)}</b>
+    </span>
+  </span>`;
+}
+
+export function deriveCustomBrandColors(baseColors = {}, role, hexValue) {
+  const clean = /^#[0-9a-f]{6}$/i.test(hexValue) ? hexValue.toLowerCase() : null;
+  const base = { ...BRAND_PALETTES[0].colors, ...baseColors };
+  if (!clean) return base;
+  const next = { ...base, [role]: clean };
+  if (role === 'color') {
+    const r = parseInt(clean.slice(1, 3), 16);
+    const g = parseInt(clean.slice(3, 5), 16);
+    const b = parseInt(clean.slice(5, 7), 16);
+    const mix = (c, target, w) => Math.round(c * w + target * (1 - w)).toString(16).padStart(2, '0');
+    next.pale = `#${mix(r, 250, 0.1)}${mix(g, 248, 0.1)}${mix(b, 244, 0.1)}`;
+  }
+  return next;
+}
 
 export function renderIpPlacementOptions(studio, type='header') {
   const {ip,busy}=studio;
   const colors=studio.articleStyle?.colors || BRAND_PALETTES[0].colors;
   const src=safeUrl(ip.image || ip.referencePhoto,true);
   const preview={...ip,name:ip.name || '你的 IP 名称',bio:ip.bio || '这里会显示你的账号简介',header:true};
-  const group=(type,title,choices,preferred,render)=>{
-    const field=type+'Layout';
-    const current=ip[field] || 'ipcard';
-    const options=preferred.map(id=>choices.find(([key])=>key===id)).filter(Boolean);
-    const custom=choices.find(([id])=>id===current && !preferred.includes(id));
-    if (custom) options.push(custom);
+  const group=(kind,title,choices,preferred,render)=>{
+    const isHeader = kind === 'header';
+    const current = isHeader
+      ? (ip.header === false ? 'none' : (ip.headerLayout || 'ipcard'))
+      : (ip.footerLayout || 'ipcard');
+    const baseOptions = preferred.map(id=>choices.find(([key])=>key===id)).filter(Boolean);
+    const custom=choices.find(([id])=>id===current && current!=='none' && !preferred.includes(id));
+    if (custom) baseOptions.push(custom);
+    const options = [['none', isHeader ? '不挂开篇名片' : '不自动加文末'], ...baseOptions];
     return `<section class="ip-placement-options">
       <h3>${title}</h3>
       <div class="ip-placement-grid" role="group" aria-label="${title}">
         ${options.map(([id,label])=>{
-          const layout=type==='header' ? {...preview,headerLayout:id} : ipWithFooterLayout(preview,id);
-          const node=render(layout,src,colors);
-          if (node) node.style.margin='0';
+          let miniHtml = '';
+          if (id === 'none') {
+            miniHtml = `<div class="ip-placement-none">${isHeader ? '正文直接开篇' : '正文自然收尾'}</div>`;
+          } else if (id === 'starposter') {
+            miniHtml = renderExampleThumbHtml({ src: starPosterDemo, label: '关注星标海报', tag: 'POSTER' });
+          } else {
+            const layout=isHeader ? {...preview,headerLayout:id} : ipWithFooterLayout(preview,id);
+            const node=render(layout,src,colors);
+            if (node) node.style.margin='0';
+            miniHtml = node?.outerHTML || '';
+          }
           return `<button type="button" class="ip-placement-choice" aria-pressed="${id===current}" data-action="ip-placement-pick"
-            data-value="${type}:${esc(id)}" ${busy?'disabled':''}>
+            data-value="${kind}:${esc(id)}" ${busy?'disabled':''}>
             <strong>${esc(label)}</strong>
-            <div class="ip-placement-mini" aria-hidden="true">${id==='starposter' ? `<img class="ip-star-poster-demo" src="${esc(starPosterDemo)}" alt="">` : node?.outerHTML || ''}</div>
+            <div class="ip-placement-mini" aria-hidden="true">${miniHtml}</div>
           </button>`;
         }).join('')}
       </div>
     </section>`;
   };
   return type==='footer'
-    ? group('footer','文末收尾',ipFooters,['starposter','starhero','stargrid','ipcard'],ipFooter)
-    : group('header','开篇名片',ipHeaders,['ipcard','byline','portrait'],ipHeader);
+    ? group('footer','文末收尾样式',ipFooters,['ipcard','starhero','stargrid','starposter'],ipFooter)
+    : group('header','开篇名片样式',ipHeaders,['ipcard','byline','portrait'],ipHeader);
 }
 
 export function buildIpPaletteChoices({ bio = '', name = '', extractedIdeas = [] } = {}) {
@@ -323,137 +376,307 @@ export function renderIpPanoramaHtml(profile, { paletteChoices = [], showPalette
   </div>`;
 }
 
-// 4-Input Clean IP Creator Dialog Body
-export function ipCreatorDialogBody(studio) {
+// Step 1: 确定角色形象与主头像（本步产物：IP 主形象头像）
+export function ipStep1AvatarBody(studio) {
   const { ip, busy, profileId } = studio;
-  const sourceMode = ip.sourceMode || (!ip.referencePhoto && ip.appearance && profileId ? 'virtual' : 'photo');
+  const currentAvatar = safeUrl(ip.image || ip.referencePhoto || '', true);
+  const avatarMode = studio.avatarMode || (currentAvatar ? 'direct' : 'direct');
   const currentStyle = ip.portraitStyle || IP_STYLES[0].id;
-  const paletteChoices = studio.brandChoices || buildIpPaletteChoices({
-    name: ip.name, bio: ip.bio, extractedIdeas: studio.paletteIdeas,
-  });
-  const activeColors = studio.articleStyle?.colors || paletteChoices[0].colors;
-  const references=avatarReferenceOptions(studio);
-  const reference=selectedAvatarReference(studio);
-  const referenceChoice=studio.avatarReferenceChoice==='text' ? 'text' :
-    (references.find(option=>option.id===studio.avatarReferenceChoice) || references[0])?.id || 'text';
-  const canGenerateAvatar = !busy && Boolean(reference || ip.appearance?.trim());
+  const references = avatarReferenceOptions(studio);
+  const reference = selectedAvatarReference(studio);
+  const referenceChoice = studio.avatarReferenceChoice === 'text' ? 'text' :
+    (references.find(option => option.id === studio.avatarReferenceChoice) || references[0])?.id || 'text';
+  const canGenerateAvatar = !busy && Boolean(reference || ip.appearance?.trim() || ip.avatarDirection?.trim());
+
+  const candidateList = [...new Set([
+    ip.referencePhoto,
+    ...(studio.candidates || []),
+    ip.image,
+  ].map(src => safeUrl(src || '', true)).filter(Boolean))];
+
+  const paperOptionsControls = avatarMode === 'direct'
+    ? `<div class="ip-mode-panel">
+        <div class="ip-direct-upload-card">
+          <div class="ip-direct-upload-copy">
+            <strong>已有头像、Logo 或角色立绘？直接上传即可使用</strong>
+            <p class="hint">上传后即刻作为你的 IP 主形象，无需消耗点数调用模型生成，可直接进入下一步调配色与名片。</p>
+          </div>
+          <div class="ip-direct-upload-actions">
+            <label class="btn primary small ip-upload-label ${busy ? 'is-disabled' : ''}">
+              ${icon('upload', 15)}<span>${currentAvatar ? '更换本地头像 / 角色图' : '上传已有头像 / 角色图'}</span>
+              <input class="sr-only" type="file" data-studio-image="directAvatar" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp" ${busy ? 'disabled' : ''}>
+            </label>
+            <button type="button" class="btn small" data-action="ip-avatar-mode" data-value="ai" ${busy ? 'disabled' : ''}>
+              ${icon('spark', 14)}<span>没有现成头像？用 AI 生成或重绘</span>
+            </button>
+          </div>
+        </div>
+        <div class="ip-optional-traits">
+          <div class="ip-optional-head">
+            <span>角色外观辨识点（选填，供后续正文配图保持角色一致）</span>
+            ${currentAvatar ? `<button type="button" class="text-btn" data-action="ip-extract-dna" ${busy ? 'disabled' : ''}>AI 自动识别图中特征</button>` : ''}
+          </div>
+          <input type="text" data-studio-field="appearance" maxlength="200" ${busy ? 'disabled' : ''}
+            value="${esc(ip.appearance || '')}" placeholder="例如：黑框眼镜、深灰连帽衫、短发微笑（留空也可直接用头像参考）">
+        </div>
+      </div>`
+    : `<div class="ip-mode-panel">
+        <div class="ip-creator-block">
+          <div class="ip-step-subhead">
+            <strong>1. 提供参考照或文字描述（可任选或组合）</strong>
+          </div>
+          <div class="ip-avatar-reference-picker">
+            <label class="field">形象依据
+              <select data-avatar-reference-choice ${busy ? 'disabled' : ''}>
+                ${[...references, { id: 'text', label: '纯文字描述原创生成（不使用参考图）' }].map(({ id, label }) =>
+                  `<option value="${id}" ${referenceChoice === id ? 'selected' : ''}>${label}</option>`).join('')}
+              </select>
+            </label>
+            ${reference ? `<img src="${esc(safeUrl(reference, true))}" alt="当前选中的参考图">` : ''}
+            <label class="btn small ip-upload-label">${icon('upload', 14)}<span>${references.length ? '上传新参考图' : '上传真人照 / 参考图'}</span>
+              <input class="sr-only" type="file" data-studio-image="referencePhoto" accept="image/png,image/jpeg,image/webp" ${busy ? 'disabled' : ''}>
+            </label>
+          </div>
+          <label class="field">角色形象与辨识特征（参考图可留空或补充；纯文字生成必填）
+            <textarea rows="2" data-studio-field="appearance" maxlength="220" ${busy ? 'disabled' : ''}
+              placeholder="例如：戴细银框眼镜、穿深灰T恤的短发产品经理；或写虚拟角色：背绿色邮差包的圆润小黑猫">${esc(ip.appearance || '')}</textarea>
+          </label>
+        </div>
+
+        <div class="ip-creator-block">
+          <div class="ip-step-subhead">
+            <strong>2. 选择头像画风（或选「自由自定义画风」）</strong>
+          </div>
+          <div class="ip-style-cards ip-style-examples" role="radiogroup" aria-label="选择画风">
+            ${IP_STYLES.map(item => {
+              const on = currentStyle === item.id;
+              return `<label class="ip-style-card ${on ? 'on' : ''}">
+                <input type="radio" class="sr-only" name="portrait-style" data-studio-field="portraitStyle" value="${esc(item.id)}" ${on ? 'checked' : ''} ${busy ? 'disabled' : ''}>
+                ${renderExampleThumbHtml({ src: ipStyleExample(item.id), label: item.label, tag: item.styleDna.split('·')[0]?.trim() || 'STYLE' })}
+                <strong>${esc(item.label)}</strong>
+                <small>${esc(item.desc)}</small>
+              </label>`;
+            }).join('')}
+          </div>
+        </div>
+
+        <div class="ip-creator-block">
+          <div class="ip-name-bio-grid two-col">
+            <label class="field">头像背景
+              <select data-studio-field="avatarBackground" ${busy ? 'disabled' : ''}>
+                ${avatarBackgrounds.map(([id, label]) => `<option value="${id}" ${(ip.avatarBackground || 'auto') === id ? 'selected' : ''}>${label}</option>`).join('')}
+              </select>
+            </label>
+            <label class="field">自定义背景（选填）
+              <input type="text" data-studio-field="avatarBackgroundDetail" maxlength="180" ${busy ? 'disabled' : ''}
+                value="${esc(ip.avatarBackgroundDetail || '')}" placeholder="如：暖米色纸纹、淡紫渐变">
+            </label>
+          </div>
+          <label class="field">自由画风 / 动作表情微调要求（选填）
+            <input type="text" data-studio-field="avatarDirection" maxlength="240" ${busy ? 'disabled' : ''}
+              value="${esc(ip.avatarDirection || '')}" placeholder="例如：赛博像素体素风 / 水墨国风 / 手捧咖啡正面微笑…">
+          </label>
+          <div class="ip-ai-gen-bar">
+            <button type="button" class="btn primary ip-gen-avatar-cta ${busy ? 'is-loading' : ''}" data-action="ip-studio-generate-asset" data-value="avatar" ${canGenerateAvatar ? '' : 'disabled'}>
+              ${busy ? '<span class="ai-spinner sm" aria-hidden="true"></span>' : icon('spark', 16)}
+              <span>${busy ? (studio.busyLabel || '正在生成 IP 头像…') : (currentAvatar ? '按当前设定生成新头像' : 'AI 生成 IP 头像')}</span>
+            </button>
+          </div>
+        </div>
+      </div>`;
 
   return `<div class="ip-creator-sheet">
-    <div class="ip-creator-form">
-      <div class="ip-creator-block">
-        <div class="ip-step-label"><span>1</span><strong>角色形象来源</strong></div>
-        <div class="ip-source-tabs" role="tablist">
-          <button type="button" role="tab" class="${sourceMode === 'photo' ? 'on' : ''}" data-action="ip-source-mode" data-value="photo">上传照片 / 参考图</button>
-          <button type="button" role="tab" class="${sourceMode === 'virtual' ? 'on' : ''}" data-action="ip-source-mode" data-value="virtual">虚拟角色（文字描述）</button>
-        </div>
-
-        ${sourceMode === 'photo' ? `<div class="ip-photo-row">
-          <div class="ip-photo-thumb">
-            ${ip.image || ip.referencePhoto ? `<img src="${esc(safeUrl(ip.image || ip.referencePhoto, true))}" alt="角色形象">` : `<span>${icon('user', 26)}</span>`}
-          </div>
-          <div class="ip-photo-controls">
-            <label class="btn small ip-upload-label">
-              ${icon('upload', 14)}<span>${ip.referencePhoto ? '更换参考图' : '选择本人照片或角色图'}</span>
-              <input class="sr-only" type="file" data-studio-image="referencePhoto" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp">
+    <div class="ip-wizard-grid">
+      <div class="ip-wizard-controls">
+        <div class="ip-creator-block">
+          <div class="ip-step-label"><span>A</span><strong>IP 名称与一句话定位</strong></div>
+          <div class="ip-name-bio-grid two-col">
+            <label class="field">IP 名称（必填）
+              <input type="text" data-studio-field="name" maxlength="32" value="${esc(ip.name || '')}" placeholder="例如：净弘AGI">
             </label>
-            <input type="text" class="ip-inline-note" data-studio-field="appearance" maxlength="120" value="${esc(ip.appearance || '')}" placeholder="可选补充辨识特征：如 短发、细银框眼镜">
-          </div>
-        </div>` : `<div class="ip-virtual-box">
-          <textarea rows="2" data-studio-field="appearance" maxlength="200" placeholder="描述你想要的虚拟形象：例如「戴细银框眼镜、穿深灰T恤的短发产品经理」或「背绿色邮差包的小黄鸭」">${esc(ip.appearance || '')}</textarea>
-          <div class="ip-virtual-ref">
-            <label class="text-btn ip-upload-label">${icon('upload', 13)}<span>${ip.referencePhoto ? '已附参考图（点击更换）' : '也可以附一张参考图（选填）'}</span>
-              <input class="sr-only" type="file" data-studio-image="referencePhoto" accept="image/png,image/jpeg,image/webp">
+            <label class="field">一句话简介 / 主做方向（选填）
+              <input type="text" data-studio-field="bio" maxlength="80" value="${esc(ip.bio || '')}" placeholder="例如：教你用好 AI 变现 ｜ 10 年产品人">
             </label>
           </div>
-        </div>`}
-      </div>
+        </div>
 
-      <div class="ip-creator-block">
-        <div class="ip-step-label"><span>2</span><strong>选择固定画风</strong></div>
-        <div class="ip-style-cards ip-style-examples" role="radiogroup" aria-label="选择画风">
-          ${IP_STYLES.map(item => {
-            const on = currentStyle === item.id;
-            return `<label class="ip-style-card ${on ? 'on' : ''}">
-              <input type="radio" class="sr-only" name="portrait-style" data-studio-field="portraitStyle" value="${esc(item.id)}" ${on ? 'checked' : ''}>
-              <img src="${esc(ipStyleExample(item.id))}" alt="" width="360" height="360">
-              <strong>${esc(item.label)}</strong>
-              <small>${esc(item.desc)}</small>
-            </label>`;
-          }).join('')}
+        <div class="ip-creator-block">
+          <div class="ip-step-label"><span>B</span><strong>设置角色主头像（有图直传 / 无图生成）</strong></div>
+          <div class="ip-source-tabs" role="tablist" aria-label="头像获取方式">
+            <button type="button" role="tab" aria-selected="${avatarMode === 'direct'}" class="${avatarMode === 'direct' ? 'on' : ''}" data-action="ip-avatar-mode" data-value="direct" ${busy ? 'disabled' : ''}>
+              我有现成头像（直接上传）
+            </button>
+            <button type="button" role="tab" aria-selected="${avatarMode === 'ai'}" class="${avatarMode === 'ai' ? 'on' : ''}" data-action="ip-avatar-mode" data-value="ai" ${busy ? 'disabled' : ''}>
+              AI 生成 / 风格化重绘
+            </button>
+          </div>
+          ${paperOptionsControls}
         </div>
       </div>
 
-      <div class="ip-creator-block">
-        <div class="ip-step-label"><span>3</span><strong>名称与主做方向（简介）</strong></div>
-        <div class="ip-name-bio-grid">
-          <label class="field">IP 名称
-            <input type="text" data-studio-field="name" maxlength="32" value="${esc(ip.name || '')}" placeholder="例如：净弘AGI">
-          </label>
-          <label class="field">主做方向 / 简介（会印在你的 IP 卡与公众号名片上）
-            <input type="text" data-studio-field="bio" maxlength="80" value="${esc(ip.bio || '')}" placeholder="例如：教你如何用好 AI 变现 ｜ 10 年产品经理">
-          </label>
-        </div>
-      </div>
+      <aside class="ip-wizard-deliverable" aria-label="第 1 步产物预览">
+        <div class="ip-deliverable-card">
+          <div class="ip-deliverable-head">
+            <span class="ip-deliverable-eyebrow">第 1 步产物 · IP 主头像</span>
+            <em class="ip-deliverable-status ${currentAvatar ? 'is-ready' : ''}">${currentAvatar ? '✓ 已就绪' : '待上传或生成'}</em>
+          </div>
 
-      <div class="ip-creator-block">
-        <div class="ip-step-label">
-          <span>4</span><strong>生成形象与选择标准色卡</strong>
+          ${busy ? renderAiLoadingBanner(studio.busyLabel || '正在调用模型生成头像…', '预计 15–30 秒，请勿关闭窗口…') : ''}
+          ${!busy && studio.errorDiag ? renderDiagnosticErrorCard(studio.errorDiag, { compact: true, action: studio.lastAction || 'IP 角色头像生成' }) : ''}
+
+          <div class="ip-avatar-stage">
+            <div class="ip-avatar-master-box">
+              ${currentAvatar
+                ? `<img src="${esc(currentAvatar)}" alt="IP 方形主头像预览" data-live-avatar-img>`
+                : `<div class="ip-avatar-empty">${icon('user', 34)}<span>上传现成图片或点击左侧 AI 生成</span></div>`}
+            </div>
+            <div class="ip-avatar-wechat-row">
+              <div class="ip-avatar-round-chip">
+                ${currentAvatar ? `<img src="${esc(currentAvatar)}" alt="" data-live-avatar-round>` : `<span>${esc((ip.name || 'IP').slice(0, 1))}</span>`}
+              </div>
+              <div class="ip-avatar-wechat-meta">
+                <strong data-live-ip-name>${esc(ip.name?.trim() || '你的 IP 名称')}</strong>
+                <small data-live-ip-bio>${esc(ip.bio?.trim() || '公众号文章开篇与文末实景小头像效果')}</small>
+              </div>
+            </div>
+          </div>
+
+          ${candidateList.length > 1 ? `<div class="ip-candidate-strip">
+            <small>切换已上传 / 已生成的头像版本：</small>
+            <div class="ip-candidate-thumbs">
+              ${candidateList.map((src, idx) => `
+                <button type="button" class="ip-candidate-btn ${src === currentAvatar ? 'on' : ''}" data-action="ip-pick-avatar-candidate" data-value="${esc(src)}" title="切换版本 ${idx + 1}" ${busy ? 'disabled' : ''}>
+                  <img src="${esc(src)}" alt="候选头像 ${idx + 1}">
+                </button>`).join('')}
+            </div>
+          </div>` : ''}
         </div>
-        <div class="ip-avatar-reference-picker">
-          <label class="field">本次头像参考
-            <select data-avatar-reference-choice ${busy?'disabled':''}>
-              ${[...references,{id:'text',label:'按文字描述生成'}].map(({id,label})=>
-                `<option value="${id}" ${referenceChoice===id?'selected':''}>${label}</option>`).join('')}
-            </select>
-          </label>
-          ${reference?`<img src="${esc(safeUrl(reference,true))}" alt="本次选中的头像参考图">`:''}
-          <label class="btn small ip-upload-label">${icon('upload',14)}<span>选择参考图</span>
-            <input class="sr-only" type="file" data-studio-image="avatarReferenceUpload" accept="image/png,image/jpeg,image/webp" ${busy?'disabled':''}>
-          </label>
-        </div>
-        <label class="field">生成要求（选填）
-          <textarea rows="2" data-studio-field="avatarDirection" maxlength="240" ${busy?'disabled':''}
-            placeholder="例如：保留银框眼镜，穿深蓝上衣，正面自然微笑">${esc(ip.avatarDirection || '')}</textarea>
-        </label>
-        <div class="ip-name-bio-grid">
-          <label class="field">头像背景
-            <select data-studio-field="avatarBackground" ${busy?'disabled':''}>
-              ${avatarBackgrounds.map(([id,label])=>`<option value="${id}" ${(ip.avatarBackground || 'auto')===id?'selected':''}>${label}</option>`).join('')}
-            </select>
-          </label>
-          <label class="field">自定义背景（选填）
-            <input type="text" data-studio-field="avatarBackgroundDetail" maxlength="180" ${busy?'disabled':''}
-              value="${esc(ip.avatarBackgroundDetail || '')}" placeholder="例如：淡紫渐变，右后方有一盏台灯">
-          </label>
-        </div>
-        <p class="hint">参考图用来保留人物特征。填了自定义描述就按描述生成，留空则使用所选背景。</p>
-        <div>
-          ${button('ip-studio-generate-asset', ip.image ? '重绘 IP 头像' : 'AI 生成 IP 头像', {
-            value:'avatar', glyph:'spark', classes:'btn accent small ip-gen-avatar-btn', attrs:canGenerateAvatar ? '' : 'disabled',
-          })}
-        </div>
-        <div id="ip-live-card-mount">
-          ${renderIpPanoramaHtml(
-            { id:profileId || 'preview', name:ip.name || '你的 IP 名称', image:ip.image || ip.referencePhoto, colors:activeColors, dna:ip },
-            { paletteChoices, showPalettePicker:true }
-          )}
-        </div>
-      </div>
-      <details class="ip-creator-block ip-placements-picker" ${studio.placementPickerOpen?'open':''}>
-        <summary>选择开篇名片</summary>
-        <div data-ip-placement-options>${renderIpPlacementOptions(studio)}</div>
-      </details>
+      </aside>
     </div>
 
     <div class="ip-profile-actions">
       <p class="hint" data-studio-feedback role="status"></p>
-      ${profileId ? button('ip-delete', '删除', { value:profileId, classes:'btn quiet', glyph:'trash' }) : ''}
-      ${button('close', '取消', { classes:'btn' })}
-      ${button('ip-creator-board', '下一步 · 配图画板', {
-        glyph:'arrow', classes:'btn primary', attrs:busy ? 'disabled' : '',
+      ${profileId ? button('ip-delete', '删除 IP', { value: profileId, classes: 'btn quiet', glyph: 'trash', attrs: busy ? 'disabled' : '' }) : ''}
+      ${button('close', '取消', { classes: 'btn', attrs: busy ? 'disabled' : '' })}
+      ${button('ip-creator-step', '下一步 · 品牌配色与名片', {
+        value: '2', glyph: 'arrow', classes: 'btn primary', attrs: busy ? 'disabled' : '',
       })}
     </div>
   </div>`;
+}
+
+// Step 2: 品牌配色与文章名片（本步产物：IP 数字资产全景卡）
+export function ipStep2BrandBody(studio) {
+  const { ip, busy, profileId } = studio;
+  const paletteChoices = studio.brandChoices || buildIpPaletteChoices({
+    name: ip.name, bio: ip.bio, extractedIdeas: studio.paletteIdeas,
+  });
+  const activeColors = studio.articleStyle?.colors || paletteChoices[0].colors;
+  const fullPoster = ip.footerLayout === 'starposter';
+  const hasAvatar = Boolean(ip.image || ip.referencePhoto);
+  const paperPresets = [
+    ['#fdfaf4', '暖宣纸'],
+    ['#ffffff', '纯白底'],
+    ['#faf6f0', '杂志米'],
+    ['#f6f8fb', '清爽冷白'],
+  ];
+
+  return `<div class="ip-creator-sheet">
+    <div class="ip-wizard-grid">
+      <div class="ip-wizard-controls">
+        <div class="ip-creator-block">
+          <div class="ip-step-label"><span>A</span><strong>品牌四色方案（推荐色卡 + 自由调色）</strong></div>
+          <div class="ip-palette-switcher is-wrap" aria-label="推荐标准色卡">
+            ${paletteChoices.map((choice, idx) => {
+              const active = sameColors(activeColors, choice.colors);
+              return `<button type="button" class="ip-scheme-pill ${active ? 'on' : ''}" data-action="ip-pick-scheme" data-value="${idx}" ${busy ? 'disabled' : ''}>
+                <i style="background:${choice.colors.color}"></i><i style="background:${choice.colors.accent}"></i>
+                <span>${esc(choice.name)}</span>
+                ${choice.recommended ? '<em class="rec-dot">推荐</em>' : ''}
+              </button>`;
+            }).join('')}
+          </div>
+          <div class="ip-custom-color-bar">
+            <label class="ip-color-picker-item">
+              <span>品牌主色</span>
+              <div class="ip-color-input-row">
+                <input type="color" data-ip-color-picker="color" value="${esc((activeColors.color || '#311d92').slice(0, 7))}" ${busy ? 'disabled' : ''}>
+                <input type="text" data-ip-color-hex="color" maxlength="7" value="${esc((activeColors.color || '#311d92').toUpperCase())}" ${busy ? 'disabled' : ''}>
+              </div>
+            </label>
+            <label class="ip-color-picker-item">
+              <span>强调点缀色</span>
+              <div class="ip-color-input-row">
+                <input type="color" data-ip-color-picker="accent" value="${esc((activeColors.accent || '#b6ea2e').slice(0, 7))}" ${busy ? 'disabled' : ''}>
+                <input type="text" data-ip-color-hex="accent" maxlength="7" value="${esc((activeColors.accent || '#b6ea2e').toUpperCase())}" ${busy ? 'disabled' : ''}>
+              </div>
+            </label>
+            <div class="ip-color-picker-item full">
+              <span>文章底纸色调</span>
+              <div class="ip-paper-pills">
+                ${paperPresets.map(([hex, label]) => `
+                  <button type="button" class="ip-paper-chip ${(activeColors.paper || '').toLowerCase() === hex ? 'on' : ''}" data-action="ip-pick-paper-color" data-value="${hex}" ${busy ? 'disabled' : ''}>
+                    <i style="background:${hex}"></i><span>${label}</span>
+                  </button>`).join('')}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="ip-creator-block">
+          <div data-ip-placement-header>${renderIpPlacementOptions(studio, 'header')}</div>
+        </div>
+
+        <div class="ip-creator-block">
+          <div data-ip-placement-footer>${renderIpPlacementOptions(studio, 'footer')}</div>
+          ${fullPoster ? `<div class="ip-poster-inline-box">
+            <div class="ip-poster-inline-actions">
+              <label class="btn small ip-upload-label">
+                ${icon('upload', 14)}<span>${ip.footerPoster ? '更换本地海报' : '直接上传已有海报'}</span>
+                <input type="file" class="sr-only" data-studio-image="footerPoster" accept="image/png,image/jpeg,image/webp" ${busy ? 'disabled' : ''}>
+              </label>
+              <button type="button" class="btn small ${busy ? 'is-loading' : ''}" data-action="ip-board-footer-generate" ${busy || !hasAvatar || !ip.name.trim() ? 'disabled' : ''}>
+                ${busy ? '<span class="ai-spinner sm" aria-hidden="true"></span>' : icon('spark', 14)}
+                <span>${ip.footerPoster ? 'AI 重绘星标海报' : 'AI 生成整张星标海报'}</span>
+              </button>
+              ${ip.footerPoster ? button('ip-studio-remove-image', '移除海报', { value: 'footerPoster', classes: 'text-btn', attrs: busy ? 'disabled' : '' }) : ''}
+            </div>
+            ${ip.footerPoster ? `<img class="ip-star-poster-demo" src="${esc(safeUrl(ip.footerPoster, true))}" alt="当前关注星标海报">` : `<p class="hint">可上传自己设计好的文末海报，或用 AI 结合头像生成。</p>`}
+          </div>` : ''}
+        </div>
+      </div>
+
+      <aside class="ip-wizard-deliverable" aria-label="第 2 步产物预览">
+        <div class="ip-deliverable-card">
+          <div class="ip-deliverable-head">
+            <span class="ip-deliverable-eyebrow">第 2 步产物 · IP 数字资产全景卡</span>
+            <em class="ip-deliverable-status is-ready">✓ 实时预览</em>
+          </div>
+          ${busy ? renderAiLoadingBanner(studio.busyLabel || '正在生成文末素材…', '预计 15–35 秒…') : ''}
+          ${!busy && studio.errorDiag ? renderDiagnosticErrorCard(studio.errorDiag, { compact: true, action: studio.lastAction || '文末海报生成' }) : ''}
+          <div id="ip-live-card-mount">
+            ${renderIpPanoramaHtml(
+              { id: profileId || 'preview', name: ip.name || '你的 IP 名称', image: ip.image || ip.referencePhoto, colors: activeColors, dna: ip },
+              { paletteChoices, showPalettePicker: false }
+            )}
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <div class="ip-profile-actions">
+      <p class="hint" data-studio-feedback role="status"></p>
+      ${button('ip-creator-step', '上一步 · 角色头像', { value: '1', classes: 'btn', attrs: busy ? 'disabled' : '' })}
+      ${button('ip-save-direct', '直接保存 IP', { classes: 'btn', glyph: 'check', attrs: busy ? 'disabled' : '' })}
+      ${button('ip-creator-step', '下一步 · 配图画板', {
+        value: '3', glyph: 'arrow', classes: 'btn primary', attrs: busy ? 'disabled' : '',
+      })}
+    </div>
+  </div>`;
+}
+
+export function ipCreatorDialogBody(studio) {
+  return studio.creatorStep === 2 ? ipStep2BrandBody(studio) : ipStep1AvatarBody(studio);
 }
 
 // Rasterizes a rendered .ip-panorama DOM card into a high-res 2x PNG Blob for user download!

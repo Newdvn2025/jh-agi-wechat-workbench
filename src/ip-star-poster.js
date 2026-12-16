@@ -17,7 +17,7 @@ export async function generateStarPoster(ip,colors,{draftId,characterStyle}={}) 
   const {name,headline,steps}=starPosterCopy(ip);
   if (!avatar || !name) throw new Error('请先设置自己的 IP 头像和公众号名称。');
   const references=await Promise.all([avatar,starPosterDemo].map(src=>
-    imageDataUrl(src,{mime:'image/jpeg',maxWidth:1440,maxBytes:2_000_000})));
+    imageDataUrl(src,{mime:'image/jpeg',maxWidth:1024,maxBytes:850_000})));
   const prompt=[
     '一次生成一整张可直接用于公众号文末的 16:9 横版「关注加星标」海报，人物、中文标题、四个步骤都画在同一张图里。',
     '第一张图是唯一的角色身份参考，保留其脸型、发型、眼镜或其他辨识特征并延续其材质画法。第二张图只作为已选海报风格的参考，学习破纸、角色破框、手工阴影、标题与四角步骤卡的视觉节奏。更换为第一张图的角色和下面的准确文字，不使用第二张图的人物、头像、账号名和配色。',

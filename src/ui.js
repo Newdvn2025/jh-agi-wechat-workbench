@@ -40,6 +40,14 @@ const paths = {
   grip:'<path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" stroke-width="3"/>',
   up:'<path d="m6 15 6-6 6 6"/>',
   user:'<circle cx="12" cy="8.5" r="3.5"/><path d="M5 19.5c1.5-3.2 4-4.5 7-4.5s5.5 1.3 7 4.5"/>',
+  bulb:'<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.8 10.6c.7.6 1.2 1.4 1.3 2.4h5c.1-1 .6-1.8 1.3-2.4A6 6 0 0 0 12 3Z"/>',
+  send:'<path d="M21 3 10 14M21 3l-7 18-4-7-7-4 18-7Z"/>',
+  coin:'<circle cx="12" cy="12" r="8.5"/><path d="M9.5 9.5h5M9.5 12.5h5M12 7.5v9"/>',
+  wechat:'<path d="M9.5 4.5C5.9 4.5 3 6.9 3 9.9c0 1.7.9 3.2 2.4 4.2L4.6 17l2.9-1.5c.6.2 1.3.3 2 .3.3 0 .6 0 .9-.1-.2-.6-.4-1.2-.4-1.8 0-3 2.9-5.4 6.5-5.4.3 0 .6 0 .9.1C16.7 6.2 13.4 4.5 9.5 4.5Z"/><path d="M16.5 10.5c-3 0-5.5 2-5.5 4.5s2.5 4.5 5.5 4.5c.6 0 1.2-.1 1.7-.2l2.3 1.2-.6-2.2c1.2-.8 2.1-2 2.1-3.3 0-2.5-2.5-4.5-5.5-4.5Z"/>',
+  shield:'<path d="M12 3 5 6v5.5c0 4.6 3 8.5 7 9.8 4-1.3 7-5.2 7-9.8V6l-7-3Z"/><path d="m9.2 12 2 2 3.8-4"/>',
+  bookmark:'<path d="M6 4h12v17l-6-4-6 4V4Z"/>',
+  palette:'<circle cx="12" cy="12" r="9"/><circle cx="8.5" cy="10" r="1.1"/><circle cx="12" cy="7.8" r="1.1"/><circle cx="15.5" cy="10" r="1.1"/><path d="M12 21a3 3 0 0 0 3-3c0-1.5-1-2.3-1-3.2 0-1 1-1.8 2.2-1.8H18a3 3 0 0 0 3-3"/>',
+  refresh:'<path d="M20 11A8 8 0 0 0 6.3 6.3L4 8.5M4 4v4.5h4.5M4 13a8 8 0 0 0 13.7 4.7L20 15.5M20 20v-4.5h-4.5"/>',
 };
 
 export const icon = (name, size = 18) => '<svg aria-hidden="true" width="' + size + '" height="' + size +
@@ -70,14 +78,14 @@ export function shell(view, title, openMobile, { aiStep = 'write' } = {}) {
   const immersive = isAi && (aiStep === 'preview' || aiStep === 'generating');
   const pageTitle = editing ? title : (selected.desktopLabel || selected.label);
   return `<aside class="rail ${immersive ? 'mobile-hidden' : ''}">
-    <a class="brand" href="./create" data-nav="ai" aria-label="净弘AGI公众号工作台"><span class="brand-icon"><img src="/brand/jinghong-avatar.png" width="30" height="30" alt=""></span><span class="brand-name"><strong>净弘AGI<br>公众号工作台</strong></span></a>
+    <a class="brand" href="./create" data-nav="ai" aria-label="赛博净弘自媒体工作台"><span class="brand-icon"><img src="/brand/jinghong-avatar.png" width="30" height="30" alt=""></span><span class="brand-name"><strong>赛博净弘自媒体<br>工作台</strong></span></a>
     <nav aria-label="主导航">${views.filter(item=>!item.nested).map(item => `<a href="./${item.url}" data-nav="${item.id}" class="${item.desktopNav ? 'desktop-nav-item' : ''}" aria-label="${item.desktopLabel || item.label}" ${item.id === (selected.parent || view) ? 'aria-current="page"' : ''}>${icon(item.icon,20)}<span class="nav-mobile-label">${item.label}</span><span class="nav-desktop-label">${item.desktopLabel || item.label}</span></a>`).join('')}</nav>
     <div class="profile" title="草稿保存在此浏览器"><span aria-hidden="true"></span><strong>本地工作区</strong></div>
   </aside>
   <main class="main ${editing?'is-editor':''} ${isAi?'is-ai':''} ${immersive?'is-immersive':''}">
     <header class="topbar ${immersive ? 'mobile-hidden' : ''}">
       <div class="crumb">
-        <span class="mobile-brand-mark"><img src="/brand/jinghong-avatar.png" width="28" height="28" alt=""><strong>净弘AGI公众号工作台</strong></span>
+        <span class="mobile-brand-mark"><img src="/brand/jinghong-avatar.png" width="28" height="28" alt=""><strong>赛博净弘自媒体工作台</strong></span>
         <span class="desktop-crumb">${icon(selected.icon,17)}<strong>${editing ? selected.desktopLabel : (selected.desktopLabel || selected.label)}</strong>${isAi ? `<span class="topbar-draft-title" title="${esc(title)}">· ${esc(title)}</span>` : ''}</span>
       </div>
       <div class="top-actions">

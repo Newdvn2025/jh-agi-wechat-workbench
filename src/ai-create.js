@@ -1,3 +1,4 @@
+import { renderAiLoadingBanner, renderDiagnosticErrorCard } from './ai-diagnostics.js';
 import { colorsFor } from './appearance.js';
 import { palettes } from './catalog.js';
 import { esc, safeUrl } from './document.js';
@@ -5,6 +6,7 @@ import { confirmedIllustrationScheme, illustrationStyles } from './ip-illustrati
 import { readinessCard } from './mobile-hub.js';
 import { papers } from './paper.js';
 import { button, icon } from './ui.js';
+import { REVISE_DIMENSIONS } from './writing-styles.js';
 
 const slotNames = { opening:'开篇', chapter:'章节', ending:'文末' };
 
@@ -54,6 +56,19 @@ export function editableParagraphs(markdown) {
 function renderStyleDrawer({ draft, themes }) {
   const style = draft.quickStyle;
   const currentTexture = style.paperTexture || 'plain';
+  const currentSize = Number(style.size) || 15;
+  const currentLine = Number(style.line) || 1.75;
+  const sizeChoices = [
+    [14, '14 紧凑'],
+    [15, '15 标准'],
+    [16, '16 舒朗'],
+    [17, '17 大字'],
+  ];
+  const lineChoices = [
+    [1.6, '紧凑 1.6'],
+    [1.75, '标准 1.75'],
+    [2.0, '呼吸感 2.0'],
+  ];
   return `<div class="drawer-body">
     <div class="drawer-group">
       <div class="drawer-group-head"><strong>整篇版式风格</strong><small>点选后上方文章即时生效</small></div>
@@ -76,6 +91,18 @@ function renderStyleDrawer({ draft, themes }) {
       </div>
     </div>
     <div class="drawer-group">
+      <div class="drawer-group-head"><strong>正文字号与行距</strong><small>适配手机阅读节奏</small></div>
+      <div class="paper-pill-row" role="radiogroup" aria-label="选择正文字号">
+        ${sizeChoices.map(([val, label]) => `<button type="button" class="paper-pill ${currentSize === val ? 'on' : ''}" data-action="ai-pick-fontsize" data-value="${val}" aria-pressed="${currentSize === val}">${label}</button>`).join('')}
+      </div>
+      <div class="paper-pill-row" role="radiogroup" aria-label="选择正文行距">
+        ${lineChoices.map(([val, label]) => {
+          const active = Math.abs(currentLine - val) < 0.06;
+          return `<button type="button" class="paper-pill ${active ? 'on' : ''}" data-action="ai-pick-lineheight" data-value="${val}" aria-pressed="${active}">${label}</button>`;
+        }).join('')}
+      </div>
+    </div>
+    <div class="drawer-group">
       <div class="drawer-group-head"><strong>纸张底纹</strong></div>
       <div class="paper-pill-row" role="radiogroup" aria-label="选择纸张底纹">
         ${papers.map(([id, label]) => `<button type="button" class="paper-pill ${currentTexture === id ? 'on' : ''}" data-action="ai-pick-paper" data-value="${esc(id)}" aria-pressed="${currentTexture === id}">${esc(label)}</button>`).join('')}
@@ -83,12 +110,13 @@ function renderStyleDrawer({ draft, themes }) {
     </div>
     <div class="drawer-foot-links">
       ${button('article-footer', '设置文末名片', { classes:'btn small' })}
-      ${button('open-style-lab', '精细调字号与配色', { classes:'btn small' })}
+      ${button('open-style-lab', '元素与配色实验室', { classes:'btn small' })}
+      <a class="btn small" href="./editor" data-nav="quick">Markdown 精修 →</a>
     </div>
   </div>`;
 }
 
-function renderIllustrateDrawer({ draft, customIps, selectedIpId, busy }) {
+function renderIllustrateDrawer({ draft, customIps, selectedIpId, busy, drawerError = null }) {
   const shots = draft.illustrationPlan?.shots || [];
   const insertedCount = shots.filter(s => s.image && draft.markdown.includes(s.image)).length;
   const ungeneratedCount = shots.filter(s => !s.image && s.sceneType!=='screenshot').length;
@@ -148,7 +176,8 @@ function renderIllustrateDrawer({ draft, customIps, selectedIpId, busy }) {
         ${shots.length ? button('ai-plan-shots', '重排位置', { classes:'text-btn', attrs:isBusy ? 'disabled' : '' }) : ''}
       </div>
 
-      ${isBusy ? `<div class="ai-busy-banner" role="status">${esc(busy.message)}</div>` : ''}
+      ${isBusy ? renderAiLoadingBanner(busy.message, '正在调用生图模型并写入云端图库，请稍候…') : ''}
+      ${!isBusy && drawerError ? renderDiagnosticErrorCard(drawerError, { compact:true, action:'文章配图生成' }) : ''}
 
       ${shots.length ? `<div class="drawer-shot-list">
         ${shots.map(shot => {
@@ -163,7 +192,7 @@ function renderIllustrateDrawer({ draft, customIps, selectedIpId, busy }) {
               </div>
             </button>
             <div class="ai-shot-btns">
-              ${shot.sceneType==='screenshot'?'':button('ai-gen-shot', shot.image ? '重绘' : '生图', { value:shot.id, classes:'btn small', attrs:isBusy ? 'disabled' : '' })}
+              ${shot.sceneType==='screenshot'?'':button('ai-gen-shot', busy?.shotId===shot.id ? '生成中…' : (shot.image ? '重绘' : '生图'), { value:shot.id, classes:'btn small'+(busy?.shotId===shot.id ? ' is-loading' : ''), attrs:isBusy ? 'disabled' : '' })}
               <label class="btn small ai-upload-shot">${shot.sceneType==='screenshot'?'上传真实截图':'换图'}
                 <input type="file" class="sr-only" data-ai-shot-upload="${esc(shot.id)}" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp" ${isBusy ? 'disabled' : ''}>
               </label>
@@ -175,13 +204,13 @@ function renderIllustrateDrawer({ draft, customIps, selectedIpId, busy }) {
 
     <div class="drawer-primary-bar">
       ${!shots.length
-        ? `<button type="button" class="btn primary drawer-main-btn" data-action="ai-generate-all-shots" ${isBusy ? 'disabled' : ''}>
-            ${icon('spark', 17)}<span>${selectedIp ? `用「${esc(selectedIp.name)}」生成配图` : '一键规划并生成配图'}</span>
+        ? `<button type="button" class="btn primary drawer-main-btn ${isBusy ? 'is-loading' : ''}" data-action="ai-generate-all-shots" ${isBusy ? 'disabled' : ''}>
+            ${isBusy ? '<span class="ai-spinner sm" aria-hidden="true"></span>' : icon('spark', 17)}<span>${isBusy ? (busy?.message || '配图生成中…') : (selectedIp ? `用「${esc(selectedIp.name)}」生成配图` : '一键规划并生成配图')}</span>
           </button>
           ${button('ai-plan-shots', '仅先看位置', { classes:'btn', attrs:isBusy ? 'disabled' : '' })}`
         : ungeneratedCount
-          ? `<button type="button" class="btn primary drawer-main-btn" data-action="ai-generate-all-shots" ${isBusy ? 'disabled' : ''}>
-              ${icon('spark', 17)}<span>生成剩余 ${ungeneratedCount} 张并自动落位</span>
+          ? `<button type="button" class="btn primary drawer-main-btn ${isBusy ? 'is-loading' : ''}" data-action="ai-generate-all-shots" ${isBusy ? 'disabled' : ''}>
+              ${isBusy ? '<span class="ai-spinner sm" aria-hidden="true"></span>' : icon('spark', 17)}<span>${isBusy ? (busy?.message || '配图生成中…') : `生成剩余 ${ungeneratedCount} 张并自动落位`}</span>
             </button>`
           : `<button type="button" class="btn primary drawer-main-btn" data-action="ai-close-drawer">
               ${icon('check', 17)}<span>全部已落位，回到文章</span>
@@ -194,15 +223,18 @@ function renderEditDrawer({ draft, editingIndex }) {
   const blocks = editableParagraphs(draft.markdown);
   return `<div class="drawer-body">
     <div class="drawer-group-head">
-      <strong>点任意段落直接改字</strong>
-      ${button('ai-edit-markdown', '全文编辑', { classes:'text-btn' })}
+      <strong>点任意段落直接改字（或直接在正文中轻触段落）</strong>
+      <div class="drawer-head-links">
+        ${button('ai-edit-markdown', '弹窗改全文', { classes:'text-btn' })}
+        <a class="text-btn" href="./editor" data-nav="quick">MD 编辑器 →</a>
+      </div>
     </div>
     <div class="para-edit-list">
       ${blocks.map(item => {
         if (item.isImage) return `<div class="para-protected"><span>🖼 已插入配图（自动保留位置）</span></div>`;
         if (item.isDiagram) return `<div class="para-protected"><span>📊 流程图组件（自动保留）</span></div>`;
         if (editingIndex === item.index) {
-          return `<div class="para-card editing">
+          return `<div class="para-card editing" data-para-card="${item.index}">
             <textarea id="para-inline-input" rows="4">${esc(item.raw)}</textarea>
             <div class="para-card-actions">
               ${button('ai-cancel-para', '取消', { classes:'btn small' })}
@@ -212,7 +244,7 @@ function renderEditDrawer({ draft, editingIndex }) {
         }
         const isHeading = /^#+\s/.test(item.trimmed);
         const cleanText = item.trimmed.replace(/^#+\s+/, '');
-        return `<button type="button" class="para-card ${isHeading ? 'is-heading' : ''}" data-action="ai-open-para" data-value="${item.index}">
+        return `<button type="button" class="para-card ${isHeading ? 'is-heading' : ''}" data-para-card="${item.index}" data-action="ai-open-para" data-value="${item.index}">
           <span>${esc(cleanText)}</span>
           <small>修改</small>
         </button>`;
@@ -221,22 +253,71 @@ function renderEditDrawer({ draft, editingIndex }) {
   </div>`;
 }
 
-function renderReviseDrawer({ draft, busy }) {
+function renderReviseDrawer({
+  draft, busy, drawerError = null, writingStyles = [], reviseCategory = 'voice', reviseDraftText = '',
+}) {
   const isBusy = busy?.kind === 'format';
+  const activeCat = REVISE_DIMENSIONS.find(c => c.id === reviseCategory) || REVISE_DIMENSIONS[0];
+  const activeStyle = writingStyles.find(s => s.id === draft.writingStyleId);
+  const hasPromptText = Boolean(reviseDraftText.trim());
+  const ctaLabel = isBusy
+    ? '正在调用模型调整文章…'
+    : (!hasPromptText && activeStyle)
+      ? `按「${activeStyle.name}」文风重写语感`
+      : '按要求重新调整';
+
   return `<div class="drawer-body">
     <div class="drawer-group">
+      <div class="revise-style-row">
+        <div class="revise-style-left">
+          <span class="revise-style-label">${icon('spark', 14)}<span>写作风格：</span></span>
+          ${writingStyles.length
+            ? `<select data-wstyle-apply aria-label="引入写作风格" ${isBusy ? 'disabled' : ''}>
+                <option value="">默认标准修改（不套特定文风）</option>
+                ${writingStyles.map(ws => `<option value="${esc(ws.id)}" ${draft.writingStyleId === ws.id ? 'selected' : ''}>✦ ${esc(ws.name)}</option>`).join('')}
+              </select>`
+            : `<span class="revise-style-default">默认标准修改</span>`}
+        </div>
+        <button type="button" class="text-btn" data-action="wstyle-edit" ${isBusy ? 'disabled' : ''}>
+          ${writingStyles.length ? '+ 新建风格' : '+ 建专属风格库'}
+        </button>
+      </div>
+
       <div class="drawer-group-head">
-        <strong>告诉 AI 还想怎么调</strong>
+        <strong>不知道怎么调？点选下方方向（支持多选组合）</strong>
         ${draft.previousMarkdown ? button('ai-undo-revise', '撤回上次修改', { glyph:'undo', classes:'text-btn' }) : ''}
       </div>
-      <div class="ai-chip-scroll">
-        ${reviseQuick.map(text => `<button type="button" class="ai-chip" data-action="ai-fill-revise" data-value="${esc(text)}">${esc(text)}</button>`).join('')}
+
+      <div class="revise-cat-tabs" role="tablist" aria-label="调稿维度分类">
+        ${REVISE_DIMENSIONS.map(cat => {
+          const on = cat.id === activeCat.id;
+          return `<button type="button" role="tab" aria-selected="${on}" class="revise-cat-tab ${on ? 'on' : ''}" data-action="ai-revise-cat" data-value="${esc(cat.id)}" ${isBusy ? 'disabled' : ''}>${esc(cat.label)}</button>`;
+        }).join('')}
       </div>
-      <textarea id="ai-revise-input" class="ai-instruction-input" rows="3" placeholder="像聊天一样说一句：例如「开头再短一点」「在第二节补一张流程图」…" ${isBusy ? 'readonly' : ''}></textarea>
+
+      <div class="revise-option-grid">
+        ${activeCat.items.map(item => {
+          const picked = reviseDraftText.includes(item.prompt);
+          return `<button type="button" class="revise-option-btn ${picked ? 'on' : ''}" data-action="ai-toggle-revise-item" data-value="${esc(item.prompt)}" aria-pressed="${picked}" ${isBusy ? 'disabled' : ''}>
+            <strong>${picked ? '✓ ' : '+ '}${esc(item.title)}</strong>
+          </button>`;
+        }).join('')}
+      </div>
+
+      <div class="revise-textarea-wrap">
+        <div class="revise-textarea-head">
+          <span>本次具体调整指令${activeStyle ? `（将同步套用「${esc(activeStyle.name)}」文风）` : ''}</span>
+          ${hasPromptText ? `<button type="button" class="text-btn" data-action="ai-clear-revise" ${isBusy ? 'disabled' : ''}>清空已选</button>` : ''}
+        </div>
+        <textarea id="ai-revise-input" class="ai-instruction-input" rows="3" placeholder="${activeStyle ? `可直接点击下方按钮用「${esc(activeStyle.name)}」重写全文语感，或点选上方标签/自由补充要求…` : '点选上方任意调稿方向自动组合到这里，也可以像聊天一样自由补充…'}" ${isBusy ? 'readonly' : ''}>${esc(reviseDraftText)}</textarea>
+      </div>
+
+      ${isBusy ? renderAiLoadingBanner(busy.message || '正在按要求重新调整全文…', '一般需要 8–20 秒，完成后支持一键撤回') : ''}
+      ${!isBusy && drawerError ? renderDiagnosticErrorCard(drawerError, { compact:true, action:'AI 改稿微调' }) : ''}
     </div>
     <div class="drawer-primary-bar">
-      <button type="button" class="btn primary drawer-main-btn" data-action="ai-run-revise" ${isBusy ? 'disabled' : ''}>
-        ${icon('spark', 17)}<span>${isBusy ? '正在调整文章…' : '按要求重新调整'}</span>
+      <button type="button" class="btn primary drawer-main-btn ${isBusy ? 'is-loading' : ''}" data-action="ai-run-revise" ${isBusy ? 'disabled' : ''}>
+        ${isBusy ? '<span class="ai-spinner sm" aria-hidden="true"></span>' : icon('spark', 17)}<span>${esc(ctaLabel)}</span>
       </button>
     </div>
   </div>`;
@@ -275,7 +356,7 @@ function renderFinishDrawer({ draft, themes, copiedGuide }) {
         ${icon('copy', 18)}<span>${copiedGuide ? '再次复制到公众号' : '复制到公众号（最常用）'}</span>
       </button>
       <div class="finish-sub-grid">
-        ${button('draft-publish', '推送到草稿箱', { glyph:'arrow', classes:'btn' })}
+        ${button('open-publish-view', '推送到草稿箱', { glyph:'send', classes:'btn' })}
         ${button('png', '保存高清长图', { glyph:'image', classes:'btn' })}
       </div>
       <div class="finish-more-row">
@@ -285,32 +366,70 @@ function renderFinishDrawer({ draft, themes, copiedGuide }) {
   </div>`;
 }
 
+export function renderAiDrawerLayer({
+  draft, activeDrawer = '', themes = [], customIps = [], selectedIpId = '',
+  writingStyles = [], reviseCategory = 'voice', reviseDraftText = '',
+  busy = null, drawerError = null, editingParaIndex = -1, copiedGuide = false, expanded = false,
+}) {
+  if (!activeDrawer) return '';
+  const drawerTitles = {
+    style: '切换排版风格与字号底纹',
+    illustrate: '给文章配专属 IP 或插图',
+    edit: '修改文章文字',
+    revise: '多维调稿与写作风格润色',
+    finish: '完成并交付公众号',
+  };
+  const drawerContent = activeDrawer === 'style' ? renderStyleDrawer({ draft, themes })
+    : activeDrawer === 'illustrate' ? renderIllustrateDrawer({ draft, customIps, selectedIpId, busy, drawerError })
+    : activeDrawer === 'edit' ? renderEditDrawer({ draft, editingIndex: editingParaIndex })
+    : activeDrawer === 'revise' ? renderReviseDrawer({ draft, busy, drawerError, writingStyles, reviseCategory, reviseDraftText })
+    : activeDrawer === 'finish' ? renderFinishDrawer({ draft, themes, copiedGuide })
+    : '';
+  return `<div class="drawer-backdrop" data-action-backdrop="ai-close-drawer"></div>
+    <aside class="bottom-drawer drawer-${esc(activeDrawer)} ${expanded ? 'is-expanded' : ''}" role="dialog" aria-label="${esc(drawerTitles[activeDrawer] || '操作面板')}">
+      <div class="drawer-handle" data-action="ai-close-drawer" title="上滑拉高视野，下滑关闭" aria-hidden="true"><i></i></div>
+      <div class="drawer-head">
+        <h3>${esc(drawerTitles[activeDrawer] || '')}</h3>
+        <div class="drawer-head-btns">
+          ${button('ai-toggle-drawer-expand', expanded ? '半屏' : '展开', { classes: 'text-btn drawer-expand-btn' })}
+          ${button('ai-close-drawer', '', { glyph:'close', classes:'icon-btn', title:'收起面板' })}
+        </div>
+      </div>
+      ${drawerContent}
+    </aside>`;
+}
+
 export function aiCreateView({
-  draft, step, source, instruction, intentMode = 'preserve', busy, genStage = 0, genError = '',
-  modelStatus, readinessExpanded = false, themes, customIps, selectedIpId,
-  activeDrawer = '', editingParaIndex = -1, copiedGuide = false, allDrafts = [], resumableDrafts = [], columns = [],
+  draft, step, source, instruction, intentMode = 'preserve', busy, genStage = 0, genError = '', genErrorDiag = null, drawerError = null,
+  modelStatus, readinessExpanded = false, isOnline = false, accountBalance = null,
+  themes, customIps, selectedIpId,
+  activeDrawer = '', drawerExpanded = false, editingParaIndex = -1, copiedGuide = false, allDrafts = [], resumableDrafts = [],
+  columns = [], writingStyles = [], reviseCategory = 'voice', reviseDraftText = '',
 }) {
   // 1. Full-screen Generating State
   if (step === 'generating') {
+    const hasErr = Boolean(genError || genErrorDiag);
     return `<div class="ai-generating-screen" role="status" aria-live="polite">
-      <div class="gen-paper-anim" aria-hidden="true">
+      <div class="gen-paper-anim ${hasErr ? 'is-paused' : ''}" aria-hidden="true">
         <div class="gen-sheet back"></div>
         <div class="gen-sheet front"><i></i><i></i><i class="short"></i></div>
       </div>
-      <h2>${genError ? '连接遇到一点小问题' : '正在为你排好这篇文章'}</h2>
-      <p class="gen-sub">${genError ? esc(genError) : '一般需要 10–20 秒，排好后立即展示成稿'}</p>
+      <h2>${hasErr ? '模型调用遇到问题' : '正在为你排好这篇文章'}</h2>
+      ${hasErr
+        ? `<div class="gen-diag-wrap">${renderDiagnosticErrorCard(genErrorDiag || genError, { action:'AI 创作排版' })}</div>`
+        : `<p class="gen-sub"><span class="ai-spinner sm" aria-hidden="true"></span> 一般需要 10–20 秒，排好后立即展示成稿</p>`}
       <ol class="gen-step-list">
         ${genSteps.map((label, idx) => {
-          const stateClass = genError ? '' : idx < genStage ? 'done' : idx === genStage ? 'active' : '';
+          const stateClass = hasErr ? '' : idx < genStage ? 'done' : idx === genStage ? 'active' : '';
           return `<li class="${stateClass}">
             <span class="gen-check">${idx < genStage ? '✓' : idx + 1}</span>
             <span>${esc(label)}</span>
           </li>`;
         }).join('')}
       </ol>
-      ${genError ? `<div class="gen-error-actions">
+      ${hasErr ? `<div class="gen-error-actions">
         ${button('ai-fallback-local', '先用本地排版看效果', { classes:'btn primary' })}
-        ${button('ai-submit', '重新尝试', { classes:'btn' })}
+        ${button('ai-submit', '重新尝试调用模型', { classes:'btn' })}
         ${button('ai-cancel-gen', '返回修改输入', { classes:'btn quiet' })}
       </div>` : ''}
     </div>`;
@@ -320,11 +439,56 @@ export function aiCreateView({
   const trimmedSource = source.trim();
   const charLen = trimmedSource.replace(/\s/g, '').length;
   const isShortTopic = charLen > 0 && charLen <= 55;
-  const effectiveIntent = intentMode || (isShortTopic ? 'expand' : 'preserve');
+  const activeWritingStyle = writingStyles.find(ws => ws.id === draft.writingStyleId);
+  const effectiveIntent = intentMode || (isShortTopic ? 'expand' : (activeWritingStyle ? 'polish' : 'preserve'));
   const recentDrafts = resumableDrafts.slice(0, 4);
 
+  const recipeBarHtml = `<div class="composer-recipe-bar" aria-label="写作风格与栏目配方">
+    <div class="composer-recipe-item">
+      <div class="composer-recipe-head">
+        <span>${icon('spark', 13)} 写作风格</span>
+        ${writingStyles.length
+          ? `<a class="text-btn" href="./columns" data-nav="columns">管理风格库 (${writingStyles.length})</a>`
+          : `<button type="button" class="text-btn" data-action="wstyle-edit">+ 建专属风格库</button>`}
+      </div>
+      ${writingStyles.length
+        ? `<select data-wstyle-apply aria-label="选择本次写作风格">
+            <option value="">默认标准文风（不套特定风格）</option>
+            ${writingStyles.map(ws => `<option value="${esc(ws.id)}" ${draft.writingStyleId === ws.id ? 'selected' : ''}>✦ ${esc(ws.name)}${ws.tagline ? ` · ${ws.tagline.slice(0, 14)}` : ''}</option>`).join('')}
+          </select>`
+        : `<button type="button" class="composer-empty-pill" data-action="wstyle-edit">
+            <span>当前：默认标准改写</span><em>点此一键提炼我的文风 →</em>
+          </button>`}
+    </div>
+
+    <div class="composer-recipe-item">
+      <div class="composer-recipe-head">
+        <span>${icon('bookmark', 13)} 栏目配方</span>
+        ${columns.length
+          ? `<a class="text-btn" href="./columns" data-nav="columns">管理栏目 (${columns.length})</a>`
+          : `<button type="button" class="text-btn" data-action="column-edit">+ 建栏目配方</button>`}
+      </div>
+      ${columns.length
+        ? `<select data-column-apply aria-label="选择栏目预设">
+            <option value="">不限定固定栏目</option>
+            ${columns.map(column => {
+              const linkedWs = writingStyles.find(s => s.id === column.writingStyleId);
+              return `<option value="${esc(column.id)}" ${draft.columnId === column.id ? 'selected' : ''}>${esc(column.name)}${linkedWs ? `（含文风：${linkedWs.name}）` : ''}</option>`;
+            }).join('')}
+          </select>`
+        : `<button type="button" class="composer-empty-pill" data-action="column-edit">
+            <span>未套固定栏目</span><em>打包读者+文风+IP →</em>
+          </button>`}
+    </div>
+    ${activeWritingStyle ? `<div class="composer-active-voice-note">
+      <strong>✦ 已引入文风「${esc(activeWritingStyle.name)}」：</strong>
+      <span>${esc(activeWritingStyle.tagline || activeWritingStyle.voiceSummary || '写稿与润色时将严格遵守你的句段呼吸与禁用词红线')}</span>
+      ${effectiveIntent === 'preserve' ? '<em>（提示：选「帮我润色优化」或「按选题写全文」即可生效此文风）</em>' : ''}
+    </div>` : ''}
+  </div>`;
+
   const writeSection = `<section class="write-home" aria-label="开始创作">
-    ${readinessCard(modelStatus, readinessExpanded)}
+    ${readinessCard(modelStatus, readinessExpanded, { isOnline, balance: accountBalance })}
 
     <div class="write-greeting">
       <div>
@@ -336,9 +500,7 @@ export function aiCreateView({
       </button>
     </div>
 
-    ${columns.length ? `<label class="field composer-column">栏目预设<select data-column-apply>
-      <option value="">选择栏目</option>${columns.map(column=>`<option value="${esc(column.id)}" ${draft.columnId===column.id?'selected':''}>${esc(column.name)}</option>`).join('')}
-    </select></label>` : ''}
+    ${recipeBarHtml}
 
     <div class="write-paper-card">
       <label class="sr-only" for="ai-source">粘贴文案或输入选题</label>
@@ -410,47 +572,38 @@ export function aiCreateView({
     </div>
   </section>`;
 
-  // Build Full-screen Result Pane + Bottom Dock + Half-Screen Drawers
+  // Build Full-screen Result Pane + Bottom Dock + Independent Half-Screen Drawer Slot
   const shots = draft.illustrationPlan?.shots || [];
   const insertedCount = shots.filter(s => s.image && draft.markdown.includes(s.image)).length;
-  const drawerTitles = {
-    style: '切换排版风格与纸张',
-    illustrate: '给文章配图',
-    edit: '修改文章文字',
-    revise: '让 AI 再调整一下',
-    finish: '完成并发布',
-  };
-  const drawerContent = activeDrawer === 'style' ? renderStyleDrawer({ draft, themes })
-    : activeDrawer === 'illustrate' ? renderIllustrateDrawer({ draft, customIps, selectedIpId, busy })
-    : activeDrawer === 'edit' ? renderEditDrawer({ draft, editingIndex:editingParaIndex })
-    : activeDrawer === 'revise' ? renderReviseDrawer({ draft, busy })
-    : activeDrawer === 'finish' ? renderFinishDrawer({ draft, themes, copiedGuide })
-    : '';
+  const drawerLayerHtml = renderAiDrawerLayer({
+    draft, activeDrawer, themes, customIps, selectedIpId, writingStyles, reviseCategory, reviseDraftText,
+    busy, drawerError, editingParaIndex, copiedGuide, expanded: drawerExpanded,
+  });
 
   const resultSection = `<section class="result-stage" aria-label="成稿预览">
     <header class="result-topbar">
       <button type="button" class="result-back-btn" data-action="ai-step" data-value="write">
-        <span aria-hidden="true">←</span><span>创作</span>
+        <span aria-hidden="true">←</span><span>创作输入</span>
       </button>
       <button type="button" class="result-title-btn" data-action="rename" title="点击修改文章标题">
         <strong>${esc(draft.title)}</strong>${icon('edit', 13)}
       </button>
       <div class="result-top-right">
         ${button('wechat-dark', '深色', { classes:'text-btn', title:'公众号深色阅读模拟' })}
-        <a class="text-btn pc-only-inline" href="./editor" data-nav="quick">在电脑精修</a>
+        <a class="text-btn" href="./editor" data-nav="quick">MD精修</a>
       </div>
     </header>
 
-    <div class="result-canvas" id="ai-preview-scroll">
+    <div class="result-canvas" id="ai-preview-scroll" title="轻触任意段落可直接改字">
       <div class="paper-frame mobile result-paper" id="ai-preview"></div>
     </div>
 
-    <nav class="result-dock" aria-label="成稿操作栏">
+    <nav class="result-dock" id="ai-result-dock" aria-label="成稿操作栏">
       <button type="button" class="dock-tool ${activeDrawer === 'style' ? 'on' : ''}" data-action="ai-open-drawer" data-value="style">
         ${icon('layers', 20)}<span>风格</span>
       </button>
       <button type="button" class="dock-tool ${activeDrawer === 'illustrate' ? 'on' : ''}" data-action="ai-open-drawer" data-value="illustrate">
-        ${icon('image', 20)}<span>配图${insertedCount ? `(${insertedCount})` : ''}</span>
+        ${icon('image', 20)}<span data-dock-illustrate-label>配图${insertedCount ? `(${insertedCount})` : ''}</span>
       </button>
       <button type="button" class="dock-tool ${activeDrawer === 'edit' ? 'on' : ''}" data-action="ai-open-drawer" data-value="edit">
         ${icon('edit', 20)}<span>改字</span>
@@ -463,15 +616,7 @@ export function aiCreateView({
       </button>
     </nav>
 
-    ${activeDrawer ? `<div class="drawer-backdrop" data-action-backdrop="ai-close-drawer"></div>
-    <aside class="bottom-drawer drawer-${esc(activeDrawer)}" role="dialog" aria-label="${esc(drawerTitles[activeDrawer] || '操作面板')}">
-      <div class="drawer-handle" data-action="ai-close-drawer" aria-hidden="true"><i></i></div>
-      <div class="drawer-head">
-        <h3>${esc(drawerTitles[activeDrawer] || '')}</h3>
-        ${button('ai-close-drawer', '', { glyph:'close', classes:'icon-btn', title:'收起面板' })}
-      </div>
-      ${drawerContent}
-    </aside>` : ''}
+    <div id="ai-drawer-slot">${drawerLayerHtml}</div>
   </section>`;
 
   return `<div class="ai-workbench" data-ai-step="${esc(step)}">

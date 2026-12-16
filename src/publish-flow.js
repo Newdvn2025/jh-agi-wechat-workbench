@@ -2,6 +2,7 @@ import { imageDataUrl, listAssets, storeAsset } from './assets.js';
 import { esc, readImage, resolveArticleDiagrams } from './document.js';
 import { requestAI } from './format-ui.js';
 import { prepareWechatArticle } from './wechat-article.js';
+import { requestWechat } from './wechat-client.js';
 
 export function openPublishDialog({showDialog,button,source,article,draft,onSave,onBack}) {
   const saved=draft.publication || {};
@@ -134,7 +135,7 @@ export function openPublishDialog({showDialog,button,source,article,draft,onSave
       let response;
       let data;
       try {
-        response=await fetch('/api/wechat/draft',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});
+        response=await requestWechat('draft',{data:payload});
         data=await response.json();
       } catch {
         receipt={uncertain:true};
@@ -165,7 +166,7 @@ export function openPublishDialog({showDialog,button,source,article,draft,onSave
   find('image').onclick=()=>run(generateCover);
   find('back').onclick=onBack;
   find('check').onclick=()=>run(async()=>{
-    const response=await fetch('/api/wechat/draft?check=1',{signal:AbortSignal.timeout(30000)});
+    const response=await requestWechat('draft?check=1',{signal:AbortSignal.timeout(30000)});
     const result=await response.json();
     if (!response.ok) throw new Error(result.error || '公众号连接失败。');
     status.textContent='公众号凭据与出口 IP 已通过连接测试。';
@@ -182,11 +183,13 @@ export function openPublishDialog({showDialog,button,source,article,draft,onSave
     }
     sync();
   }).catch(()=>{});
-  fetch('/api/wechat/draft',{signal:AbortSignal.timeout(5000)}).then(response=>response.json()).then(data=>{
+  requestWechat('draft',{signal:AbortSignal.timeout(10000)}).then(async response=>{
+    const data=await response.json();
+    if (!response.ok) throw new Error(data.error);
     configured=Boolean(data.configured);
     find('check').hidden=!configured;
     connection.textContent=configured?'公众号账号已配置。点击推送后会上传图片并写入草稿箱。':
-      '公众号尚未连接。可先备好发布素材；请在白名单服务器打开「设置 → 密钥设置」，填写 AppID 和 AppSecret。';
+      '公众号尚未连接。请在「设置 → 密钥设置」填写你的公众号 AppID 和 AppSecret。';
     sync();
   }).catch(()=>{connection.textContent='公众号推送接口暂时不可用。发布素材仍可保存。';});
 }
