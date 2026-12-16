@@ -160,7 +160,7 @@ export function openSettings({ showDialog, button }, requestedTab) {
     <div class="wechat-guide">
       <strong>3 步绑定公众号草稿箱</strong>
       <ol>
-        <li>登录 <a href="https://mp.weixin.qq.com" target="_blank" rel="noopener">微信公众平台</a> → 左侧「设置与开发」→「开发接口管理（基本配置）」，复制 <b>开发者 ID（AppID）</b> 和 <b>开发者密码（AppSecret）</b>。</li>
+        <li>登录 <a href="https://developers.weixin.qq.com/" target="_blank" rel="noopener">微信开发者平台（developers.weixin.qq.com）</a>，选择你的公众号进入开发配置，复制 <b>开发者 ID（AppID）</b> 和 <b>开发者密码（AppSecret）</b>（IP 白名单也在该网站内配置）。</li>
         <li>在同一页面找到 <b>IP 白名单</b>，点击修改并将运行本工作台的机器公网出口 IP 加入白名单（若不确定，保存后点「测试公众号连接」，微信会提示当前出口 IP）：
           <div class="wechat-ip-row" data-wechat-ip-row hidden>
             <code data-wechat-static-ip></code>

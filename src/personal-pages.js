@@ -243,7 +243,7 @@ export function renderWechatPage(container, { modelStatus = {}, onUpdated }) {
               <span>01</span>
               <div>
                 <strong>复制开发者 AppID 与 AppSecret</strong>
-                <p>电脑登录 <a href="https://mp.weixin.qq.com" target="_blank" rel="noopener" class="pc-ext-link">微信公众平台 mp.weixin.qq.com ↗</a> → 左侧「设置与开发 → 开发接口管理（基本配置）」，启用并复制开发者密码。</p>
+                <p>电脑登录 <a href="https://developers.weixin.qq.com/" target="_blank" rel="noopener" class="pc-ext-link">微信开发者平台 developers.weixin.qq.com ↗</a>，选择你的公众号进入「开发管理 / 基本配置」，获取并复制 <b>AppID</b> 与 <b>AppSecret</b>（下方 IP 白名单也在同一网站内配置）。</p>
               </div>
             </li>
             <li>
