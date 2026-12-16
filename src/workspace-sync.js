@@ -1,5 +1,75 @@
 const inlineImage = /data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=]+/gi;
 const localImage = /about:blank#paperroom-image-[a-z0-9-]+/g;
+const SYNC_KEYS = ['drafts', 'topics', 'customIps', 'writingStyles', 'columns', 'templates', 'favorites', 'plans'];
+
+function normalizePayload(data) {
+  const src = data && typeof data === 'object' ? data : {};
+  const out = {};
+  for (const key of SYNC_KEYS) {
+    if (Array.isArray(src[key])) out[key] = src[key];
+  }
+  if (!out.drafts) out.drafts = [];
+  if (!out.topics) out.topics = [];
+  if (!out.customIps) out.customIps = [];
+  return out;
+}
+
+function itemTimestamp(item) {
+  if (!item || typeof item !== 'object') return 0;
+  return Number(item.updatedAt || item.lastPushedAt || item.publishedAt || item.createdAt || 0) || 0;
+}
+
+function mergeById(localList = [], remoteList = [], { sortByTime = false } = {}) {
+  const byId = new Map();
+  const order = [];
+  const addItem = (item, fromLocal) => {
+    if (!item || typeof item !== 'object') return;
+    const id = item.id;
+    if (!id) {
+      order.push({ key: Symbol('anon'), item });
+      return;
+    }
+    const existing = byId.get(id);
+    if (!existing) {
+      byId.set(id, { item, fromLocal });
+      order.push({ key: id });
+      return;
+    }
+    const nextTs = itemTimestamp(item);
+    const prevTs = itemTimestamp(existing.item);
+    if (nextTs > prevTs) {
+      byId.set(id, { item, fromLocal });
+    } else if (nextTs === prevTs && fromLocal && !existing.fromLocal) {
+      byId.set(id, { item, fromLocal });
+    }
+  };
+  for (const item of localList) addItem(item, true);
+  for (const item of remoteList) addItem(item, false);
+  const merged = order.map(entry => (typeof entry.key === 'symbol' ? entry.item : byId.get(entry.key).item));
+  if (sortByTime) {
+    merged.sort((a, b) => itemTimestamp(b) - itemTimestamp(a));
+  }
+  return merged;
+}
+
+export function mergeWorkspaceContents(localRaw, remoteRaw) {
+  const local = normalizePayload(localRaw);
+  const remote = normalizePayload(remoteRaw);
+  const merged = {
+    drafts: mergeById(local.drafts, remote.drafts, { sortByTime: true }),
+    topics: mergeById(local.topics, remote.topics, { sortByTime: true }),
+    customIps: mergeById(local.customIps, remote.customIps),
+  };
+  for (const key of ['writingStyles', 'columns', 'templates', 'plans']) {
+    if (local[key] || remote[key]) {
+      merged[key] = mergeById(local[key] || [], remote[key] || []);
+    }
+  }
+  if (local.favorites || remote.favorites) {
+    merged.favorites = [...new Set([...(local.favorites || []), ...(remote.favorites || [])])];
+  }
+  return merged;
+}
 
 function imageKey(value) {
   let hash = 2166136261;
@@ -10,7 +80,7 @@ function imageKey(value) {
 }
 
 function snapshot(data, images = new Map()) {
-  return JSON.stringify(data, (_key, value) => {
+  return JSON.stringify(normalizePayload(data), (_key, value) => {
     if (typeof value === 'string') return value.replace(inlineImage, image => {
       const marker = imageKey(image);
       images.set(marker, image);
@@ -26,7 +96,7 @@ function snapshot(data, images = new Map()) {
 export function restoreLocalImages(content, local) {
   const images = new Map();
   snapshot(local, images);
-  return JSON.parse(JSON.stringify(content), (_key, value) => typeof value === 'string'
+  return JSON.parse(JSON.stringify(normalizePayload(content)), (_key, value) => typeof value === 'string'
     ? value.replace(localImage, marker => images.get(marker) || marker)
     : value);
 }
@@ -59,10 +129,15 @@ export function createWorkspaceSync({ workspaceId, checkpoint, contents, apply, 
     return data;
   }
 
+  function applyCloud(remoteContent) {
+    if (!remoteContent) return;
+    apply(restoreLocalImages(remoteContent, contents()));
+  }
+
   function accept(remote) {
     checkpoint.revision = remote.revision;
     checkpoint.pending = false;
-    if (remote.content) apply(restoreLocalImages(remote.content, contents()));
+    if (remote.content) applyCloud(remote.content);
     last = snapshot(contents());
     persist();
     status(remote.revision ? saved : idle);
@@ -138,7 +213,7 @@ export function createWorkspaceSync({ workspaceId, checkpoint, contents, apply, 
     busy = true;
     try {
       const remote = await request();
-      backup(contents());
+      backup?.(contents());
       hasConflict = false;
       accept(remote);
     } catch {
@@ -148,5 +223,32 @@ export function createWorkspaceSync({ workspaceId, checkpoint, contents, apply, 
     }
   }
 
-  return { changed, refresh, useCloud };
+  async function mergeWithCloud(backup) {
+    if (busy || !hasConflict) return;
+    busy = true;
+    try {
+      const remote = await request();
+      const localContents = contents();
+      backup?.(localContents);
+      const restoredRemote = remote.content ? restoreLocalImages(remote.content, localContents) : {};
+      const merged = mergeWorkspaceContents(localContents, restoredRemote);
+      hasConflict = false;
+      checkpoint.revision = remote.revision;
+      apply(merged);
+      last = snapshot(contents());
+      checkpoint.pending = true;
+      persist();
+      const sent = last;
+      const result = await request({ revision: checkpoint.revision, ...JSON.parse(sent) });
+      acknowledge(result.revision, sent);
+      if (checkpoint.pending) schedule();
+    } catch {
+      hasConflict = true;
+      status('合并云端版本失败，本机草稿已保留。', true);
+    } finally {
+      busy = false;
+    }
+  }
+
+  return { changed, refresh, useCloud, mergeWithCloud };
 }

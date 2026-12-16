@@ -277,6 +277,21 @@ function makePrompt({ ip, style, heading, purpose, scene, sceneType = 'theater',
   ].filter(Boolean).join('\n');
 }
 
+export function compactIdentitySuffix(ip = {}, hasReference = false, existingPrompt = '') {
+  const existing = String(existingPrompt || '');
+  const lines = [
+    hasReference
+      ? '保持形象参考中同一角色的轮廓、比例、配色及辨识元素。'
+      : '根据文字设计一个原创角色，明确轮廓、比例和辨识元素。',
+    ip.type === 'real' ? '真人 IP，保留脸型、五官和发型。' : ip.type === 'virtual' ? '虚拟 IP，保留设定中的物种或物件形态，不擅自改成人物。' : '',
+    ip.variation && !existing.includes(ip.variation) ? '可随场景变化：' + ip.variation : '',
+    ip.appearance && !existing.includes('角色外貌 DNA') && !existing.includes(ip.appearance) ? '角色外观：' + ip.appearance : '',
+    ip.anchors && !existing.includes('固定辨识锚点') && !existing.includes(ip.anchors) ? '必须保留：' + ip.anchors : '',
+    ip.avoid && !existing.includes(ip.avoid) ? '避免：' + ip.avoid : '',
+  ];
+  return lines.filter(Boolean).join('\n');
+}
+
 export function planIllustrations({ title, markdown, ip = {}, slots, style, shots = [], scheme } = {}) {
   if (!String(markdown ?? '').trim()) return [];
   const article = articleSections(String(markdown));

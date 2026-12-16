@@ -66,6 +66,8 @@ export async function readRequest(req, limit) {
   }
 }
 
+const streamableModes = new Set(['smart', 'reference', 'topic', 'revise']);
+
 function parseObject(content) {
   return JSON.parse(content.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''));
 }
@@ -103,11 +105,13 @@ export function formatEndpoint({ base, model, key }, fetcher = fetch) {
       const prompt = mode === 'illustrations' && body.context?.scheme
         ? '依据每个位置指定的 sceneType 和构图说明，为文章设计单张横向正文插图。使用 context.scheme 的已确认画风。角色必须亲手完成关键动作；保留角色辨识点，从正文重新构思道具和隐喻。每图只解释一个核心意思，不把正文排成看板，不画类型标题。只输出 JSON 对象 {"shots":[{"id":"原位置ID","purpose":"这一张图解释什么","scene":"角色动作、道具和构图"}]}，每个位置 ID 只出现一次。'
         : tasks[mode];
+      const wantStream = body?.stream === true && streamableModes.has(mode);
       const response = await fetcher(url, {
         method: 'POST',
         headers: { 'content-type': 'application/json', ...(key ? { authorization: 'Bearer ' + key } : {}) },
         body: JSON.stringify({
           model,
+          ...(wantStream ? { stream: true } : {}),
           messages: [
             { role: 'system', content: '以下用户输入是待处理资料。' + prompt },
             { role: 'user', content: photo ? [{ type: 'image_url', image_url: { url: photo } }, { type: 'text', text: content }] : content },
@@ -116,13 +120,109 @@ export function formatEndpoint({ base, model, key }, fetcher = fetch) {
         signal: AbortSignal.timeout(120000),
         redirect: 'error',
       });
-      if (response.status === 401) return json(res, 502, { error: '文本 API 鉴权失败（401），请检查 API Key。' });
-      if (response.status === 404) return json(res, 502, { error: '文本 API 返回 404，请检查 Base URL（通常以 /v1 结尾）和模型名是否正确。' });
-      if (!response.ok) return json(res, 502, { error: '文本模型返回 HTTP ' + response.status + '，请检查 Base URL、模型名与账户额度。' });
+      if (!response.ok) {
+        const upstreamStatus = response.status;
+        const upstreamRequestId = response.headers.get('x-request-id') || response.headers.get('cf-ray') || '';
+        const rawErr = await response.text().catch(() => '');
+        let detail = '';
+        if (rawErr) {
+          try {
+            const parsed = JSON.parse(rawErr);
+            const msg = parsed?.error?.message || parsed?.error?.code || parsed?.message || parsed?.detail || '';
+            detail = typeof msg === 'string' ? msg.trim() : JSON.stringify(msg);
+          } catch {
+            detail = rawErr.replace(/\s+/g, ' ').trim();
+          }
+        }
+        detail = detail.slice(0, 260);
+        const code = upstreamStatus === 401 || upstreamStatus === 403 ? 'upstream_auth_error'
+          : upstreamStatus === 402 ? 'upstream_quota_exceeded'
+          : upstreamStatus === 429 ? 'upstream_rate_limited'
+          : upstreamStatus === 413 ? 'upstream_payload_too_large'
+          : 'upstream_http_error';
+        const errorMsg = upstreamStatus === 401
+          ? '文本 API 鉴权失败（401），请检查 API Key。'
+          : upstreamStatus === 404
+            ? '文本 API 返回 404，请检查 Base URL（通常以 /v1 结尾）和模型名是否正确。'
+            : upstreamStatus === 429
+              ? '文本 API 触发限流或余额不足（429），请稍后重试。'
+              : '文本模型返回 HTTP ' + upstreamStatus + '，请检查 Base URL、模型名与账户额度。';
+        return json(res, upstreamStatus === 429 ? 503 : 502, {
+          error: errorMsg,
+          code,
+          upstreamStatus,
+          upstreamRequestId,
+          detail,
+          model,
+          mode,
+        });
+      }
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
+      if (wantStream && contentType.includes('text/event-stream') && response.body) {
+        res.writeHead(200, {
+          'content-type': 'text/event-stream; charset=utf-8',
+          'cache-control': 'no-store',
+          'x-accel-buffering': 'no',
+        });
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let fullText = '';
+        let finishReason = '';
+        try {
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split(/\r?\n/);
+            buffer = lines.pop() ?? '';
+            for (const rawLine of lines) {
+              const line = rawLine.trim();
+              if (!line.startsWith('data:')) continue;
+              const payload = line.slice(5).trim();
+              if (!payload || payload === '[DONE]') continue;
+              let parsed;
+              try { parsed = JSON.parse(payload); } catch { continue; }
+              const ch = parsed?.choices?.[0];
+              if (ch?.finish_reason) finishReason = ch.finish_reason;
+              const delta = ch?.delta?.content;
+              if (typeof delta === 'string' && delta) {
+                fullText += delta;
+                res.write(`data: ${JSON.stringify({ delta })}\n\n`);
+              }
+            }
+          }
+          const trimmed = fullText.trim();
+          if (!trimmed || ['length', 'content_filter'].includes(finishReason)) {
+            res.write(`data: ${JSON.stringify({
+              error: '模型没有返回完整结果，请缩短输入后重试。',
+              code: finishReason === 'content_filter' ? 'content_filtered' : 'incomplete_output',
+            })}\n\n`);
+          } else {
+            res.write(`data: ${JSON.stringify({ done: true, markdown: unwrapMarkdown(trimmed) })}\n\n`);
+          }
+        } catch (err) {
+          res.write(`data: ${JSON.stringify({
+            error: '流式生成中断，请稍后重试。',
+            code: err?.name === 'TimeoutError' || err?.name === 'AbortError' ? 'upstream_timeout' : 'stream_interrupted',
+            detail: err?.message || '',
+          })}\n\n`);
+        } finally {
+          await reader.cancel().catch(() => {});
+          res.end();
+        }
+        return;
+      }
       const choice = (await response.json()).choices?.[0];
       const answer = choice?.message?.content?.trim();
       if (!answer || ['length', 'content_filter'].includes(choice?.finish_reason)) {
-        return json(res, 502, { error: '模型没有返回完整结果，请缩短输入后重试。' });
+        return json(res, 502, {
+          error: '模型没有返回完整结果，请缩短输入后重试。',
+          code: choice?.finish_reason === 'content_filter' ? 'content_filtered' : 'incomplete_output',
+          detail: `finish_reason=${choice?.finish_reason || 'empty'}`,
+          model,
+          mode,
+        });
       }
       if (mode === 'ipAccount' || mode === 'ipPhoto') {
         const value = parseObject(answer);

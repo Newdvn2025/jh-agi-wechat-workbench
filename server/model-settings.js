@@ -302,18 +302,63 @@ export function modelSettings(env, { path = settingsPath, fetcher = fetch } = {}
     const url = destination(base, '/images/generations');
     if (!url || !model) bail('请先填写图像 Base URL（或勾选复用文本 API）和图像模型名称。');
     if (!key && !isLocalOrLanHost(url.hostname)) bail('请先填写图像 API Key（仅本机/局域网模型允许留空）。');
+    const host = url.hostname.toLowerCase();
+    const modelLower = String(model || '').toLowerCase();
+    const isVolcengine = /volces\.com$|volcengineapi\.com$/i.test(host) || modelLower.includes('seedream');
+    const isGemini = host === 'generativelanguage.googleapis.com' || host.endsWith('.googleapis.com');
+    const isDashscope = host === 'dashscope.aliyuncs.com' || host.endsWith('.dashscope.aliyuncs.com');
+
+    const payload = {
+      model,
+      prompt: 'A minimalist warm cream paper notebook icon, clean flat vector',
+      size: isVolcengine ? '2048x2048' : '1024x1024',
+      n: 1,
+      ...(isGemini ? { response_format: 'b64_json' } : {}),
+    };
+
     let response;
     try {
       response = await fetcher(url, {
         method: 'POST',
         headers: { 'content-type': 'application/json', ...(key ? { authorization: 'Bearer ' + key } : {}) },
-        body: JSON.stringify({ model, prompt: 'A minimalist warm cream paper notebook icon, clean flat vector', size: '1024x1024', n: 1 }),
+        body: JSON.stringify(payload),
         redirect: 'error',
         signal: AbortSignal.timeout(60000),
       });
     } catch {
       bail('连接图像 API 失败或超时，请检查图像 Base URL 与网络连通性。', 502);
     }
+
+    if (isDashscope && !response.ok && [400, 404, 405].includes(response.status)) {
+      await response.body?.cancel();
+      let nativeRes;
+      try {
+        nativeRes = await fetcher('https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', ...(key ? { authorization: 'Bearer ' + key } : {}) },
+          body: JSON.stringify({
+            model,
+            input: { messages: [{ role: 'user', content: [{ text: payload.prompt }] }] },
+            parameters: { size: '1024*1024', n: 1, watermark: false },
+          }),
+          redirect: 'error',
+          signal: AbortSignal.timeout(60000),
+        });
+      } catch {
+        bail('连接阿里云百炼生图 API 失败或超时，请检查网络连通性。', 502);
+      }
+      if (!nativeRes.ok) await nativeRes.body?.cancel();
+      if (nativeRes.status === 401) bail('图像 API 返回 401：API Key 无效或已过期。', 422);
+      if (nativeRes.status === 403 || nativeRes.status === 404) bail(`图像 API 返回 ${nativeRes.status}：请检查模型名「${model}」是否可用。`, 422);
+      if (nativeRes.status === 429) bail('图像 API 返回 429：请求过于频繁或账户余额不足。', 429);
+      if (!nativeRes.ok) bail(`阿里云百炼生图 API 返回 HTTP ${nativeRes.status}，请检查接口配置。`, 502);
+      const nativeData = await nativeRes.json().catch(() => null);
+      const contents = nativeData?.output?.choices?.[0]?.message?.content;
+      const found = Array.isArray(contents) ? contents.find(c => typeof c?.image === 'string' && c.image) : null;
+      if (!found?.image) bail('阿里云百炼生图 API 已响应，但未返回有效图片地址。', 502);
+      return;
+    }
+
     if (!response.ok) await response.body?.cancel();
     if (response.status === 401) bail('图像 API 返回 401：API Key 无效或已过期。', 422);
     if (response.status === 403 || response.status === 404) bail(`图像 API 返回 ${response.status}：请检查图像 Base URL 及模型名「${model}」是否可用。`, 422);

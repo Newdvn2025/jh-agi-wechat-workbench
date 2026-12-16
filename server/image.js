@@ -16,6 +16,48 @@ const sizes = {
   starPoster: '1536x1024',
 };
 
+const volcengineSizes = {
+  avatar: '2048x2048',
+  avatarGrid: '2048x2048',
+  poster: '1440x2560',
+  views: '2560x1440',
+  sample: '2560x1440',
+  scene: '2560x1440',
+  header: '2560x1440',
+  article: '2560x1440',
+  cover: '2560x1440',
+  footer: '2560x1440',
+  illustrationBoard: '2560x1440',
+  starPoster: '2560x1440',
+};
+
+const dashscopeSizes = {
+  avatar: '1024*1024',
+  avatarGrid: '1024*1024',
+  poster: '928*1664',
+  views: '1664*928',
+  sample: '1664*928',
+  scene: '1664*928',
+  header: '1664*928',
+  article: '1664*928',
+  cover: '1664*928',
+  footer: '1664*928',
+  illustrationBoard: '1664*928',
+  starPoster: '1664*928',
+};
+
+const DASHSCOPE_MULTIMODAL_URL = 'https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation';
+
+function detectImageProvider(baseUrl, model) {
+  let host = '';
+  try { host = new URL(String(baseUrl || '')).hostname.toLowerCase(); } catch { /* ignore */ }
+  const modelLower = String(model || '').toLowerCase();
+  if (/volces\.com$|volcengineapi\.com$/i.test(host) || modelLower.includes('seedream')) return 'volcengine';
+  if (host === 'generativelanguage.googleapis.com' || host.endsWith('.googleapis.com')) return 'gemini';
+  if (host === 'dashscope.aliyuncs.com' || host.endsWith('.dashscope.aliyuncs.com')) return 'dashscope';
+  return 'openai';
+}
+
 function buildEditForm({ model, prompt, size, references }) {
   const form = new FormData();
   form.set('model', model);
@@ -64,43 +106,119 @@ export function imageEndpoint({ base, key, model, saveAsset }, fetcher = fetch) 
           (kind === 'views' && !references.length)) {
         return json(res, 400, { error: '图片用途、提示词或角色参考图有误。' });
       }
-      const size = sizes[kind];
+      const provider = detectImageProvider(base, model);
+      const size = provider === 'volcengine' ? (volcengineSizes[kind] || '2048x2048') : sizes[kind];
       const authHeaders = key ? { authorization: 'Bearer ' + key } : {};
 
       let response;
-      // When reference images are supplied, try OpenAI /images/edits first;
-      // if upstream does not support /images/edits (400/404/405/501), fall back cleanly to /images/generations.
-      if (references.length && editUrl) {
-        response = await fetcher(editUrl, {
-          method: 'POST',
-          headers: authHeaders,
-          body: buildEditForm({ model, prompt, size, references }),
-          signal: AbortSignal.timeout(180000),
-          redirect: 'error',
-        }).catch(() => null);
-        if (response && !response.ok && [400, 404, 405, 415, 422, 501].includes(response.status)) {
-          await response.body?.cancel();
-          response = null;
-        }
-      }
+      let dashscopeNativeData = null;
 
-      if (!response) {
+      if (provider === 'volcengine') {
+        const payload = {
+          model,
+          prompt: prompt.trim(),
+          size,
+          n: 1,
+          ...(references.length ? { image: references.length === 1 ? references[0] : references } : {}),
+        };
         response = await fetcher(generateUrl, {
           method: 'POST',
           headers: { 'content-type': 'application/json', ...authHeaders },
-          body: JSON.stringify({ model, prompt, size, n: 1 }),
+          body: JSON.stringify(payload),
           signal: AbortSignal.timeout(180000),
           redirect: 'error',
         });
+      } else if (provider === 'gemini') {
+        response = await fetcher(generateUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', ...authHeaders },
+          body: JSON.stringify({ model, prompt: prompt.trim(), size, n: 1, response_format: 'b64_json' }),
+          signal: AbortSignal.timeout(180000),
+          redirect: 'error',
+        });
+      } else if (provider === 'dashscope') {
+        const compatRes = await fetcher(generateUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', ...authHeaders },
+          body: JSON.stringify({ model, prompt: prompt.trim(), size, n: 1 }),
+          signal: AbortSignal.timeout(180000),
+          redirect: 'error',
+        }).catch(() => null);
+        if (compatRes && (compatRes.ok || ![400, 404, 405].includes(compatRes.status))) {
+          response = compatRes;
+        } else {
+          await compatRes?.body?.cancel();
+          const nativeRes = await fetcher(DASHSCOPE_MULTIMODAL_URL, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', ...authHeaders },
+            body: JSON.stringify({
+              model,
+              input: {
+                messages: [{
+                  role: 'user',
+                  content: [
+                    ...references.map(img => ({ image: img })),
+                    { text: prompt.trim() },
+                  ],
+                }],
+              },
+              parameters: {
+                size: dashscopeSizes[kind] || '1024*1024',
+                n: 1,
+                prompt_extend: true,
+                watermark: false,
+              },
+            }),
+            signal: AbortSignal.timeout(180000),
+            redirect: 'error',
+          });
+          if (nativeRes.status === 401) return json(res, 502, { error: '图像 API 鉴权失败（401），请检查图像 API Key。', upstreamStatus: 401, code: 'upstream_auth_error' });
+          if (nativeRes.status === 404) return json(res, 502, { error: '图像 API 返回 404，请检查阿里云百炼模型名是否正确。', upstreamStatus: 404, code: 'upstream_http_error' });
+          if (!nativeRes.ok) return json(res, 502, { error: '阿里云百炼生图返回 HTTP ' + nativeRes.status + '，请检查模型名、权限或账户额度。', upstreamStatus: nativeRes.status, code: 'upstream_http_error' });
+          dashscopeNativeData = await nativeRes.json();
+        }
+      } else {
+        // When reference images are supplied, try OpenAI /images/edits first;
+        // if upstream does not support /images/edits (400/404/405/501), fall back cleanly to /images/generations.
+        if (references.length && editUrl) {
+          response = await fetcher(editUrl, {
+            method: 'POST',
+            headers: authHeaders,
+            body: buildEditForm({ model, prompt, size, references }),
+            signal: AbortSignal.timeout(180000),
+            redirect: 'error',
+          }).catch(() => null);
+          if (response && !response.ok && [400, 404, 405, 415, 422, 501].includes(response.status)) {
+            await response.body?.cancel();
+            response = null;
+          }
+        }
+
+        if (!response) {
+          response = await fetcher(generateUrl, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', ...authHeaders },
+            body: JSON.stringify({ model, prompt, size, n: 1 }),
+            signal: AbortSignal.timeout(180000),
+            redirect: 'error',
+          });
+        }
       }
 
-      if (response.status === 401) return json(res, 502, { error: '图像 API 鉴权失败（401），请检查图像 API Key。' });
-      if (response.status === 404) return json(res, 502, { error: '图像 API 返回 404，请检查图像 Base URL 与模型名是否正确。' });
-      if (!response.ok) return json(res, 502, { error: '图像模型返回 HTTP ' + response.status + '，请检查模型名、权限或账户额度。' });
+      let image = '';
+      if (dashscopeNativeData) {
+        const contents = dashscopeNativeData?.output?.choices?.[0]?.message?.content;
+        const found = Array.isArray(contents) ? contents.find(c => typeof c?.image === 'string' && c.image) : null;
+        image = await resolveImageData(found ? { url: found.image } : null, fetcher);
+      } else {
+        if (response.status === 401) return json(res, 502, { error: '图像 API 鉴权失败（401），请检查图像 API Key。', upstreamStatus: 401, code: 'upstream_auth_error' });
+        if (response.status === 404) return json(res, 502, { error: '图像 API 返回 404，请检查图像 Base URL 与模型名是否正确。', upstreamStatus: 404, code: 'upstream_http_error' });
+        if (!response.ok) return json(res, 502, { error: '图像模型返回 HTTP ' + response.status + '，请检查模型名、权限或账户额度。', upstreamStatus: response.status, code: 'upstream_http_error' });
 
-      const data = await response.json();
-      const first = data?.data?.[0];
-      const image = await resolveImageData(first, fetcher);
+        const data = await response.json();
+        const first = data?.data?.[0];
+        image = await resolveImageData(first, fetcher);
+      }
       if (typeof image !== 'string' || !imageData.test(image)) {
         return json(res, 502, { error: '图像服务没有返回可用图片（需返回 b64_json 或可访问的图片 url）。' });
       }

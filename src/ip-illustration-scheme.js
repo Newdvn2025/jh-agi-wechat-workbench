@@ -67,8 +67,11 @@ export function confirmedIllustrationScheme(profile) {
 
 export function illustrationStylePrompt(scheme,avatarStyle='') {
   const {prompt}=illustrationStyles[scheme.style];
+  const colorSemantics = scheme.style === 'teaching'
+    ? '蓝表示用户侧，橙表示服务侧，绿表示数据或推荐，紫表示 AI，红表示错误或回退，灰表示中性。'
+    : '';
   return [prompt,scheme.style==='character' && avatarStyle,
-    scheme.rules===articleIllustrationRules && '各图共用贯穿案例与短标签。蓝表示用户侧，橙表示服务侧，绿表示数据或推荐，紫表示 AI，红表示错误或回退，灰表示中性。正文横图一个知识点一张，阅读方向单一。',
+    scheme.rules===articleIllustrationRules && ('各图共用贯穿案例与短标签。' + colorSemantics + '正文横图一个知识点一张，阅读方向单一。'),
     scheme.direction && '已确认的画法要求：'+scheme.direction,
   ].filter(Boolean).join(' ');
 }

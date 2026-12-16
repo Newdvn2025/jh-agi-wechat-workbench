@@ -57,6 +57,7 @@ export function cleanMermaid(source) {
 
 // Language models often write labels with brackets or long sentences. Quote and wrap them.
 function quoteLabels(definition) {
+  if (!/^\s*(?:flowchart|graph)\b/i.test(definition)) return definition;
   const wrap = text=>{
     const plain = text.replace(/^"|"$/g,'').replace(/"/g,'\'');
     const chars = [...plain];
@@ -106,7 +107,11 @@ async function rasterize(svg, background) {
   if (graphic.localName !== 'svg' || !(width > 0 && height > 0) || !Number.isFinite(width*height)) {
     throw new Error('无法读取流程图尺寸。');
   }
+  const hasForeignText = [...graphic.querySelectorAll('foreignObject')].some(el => el.textContent.trim());
   for (const element of graphic.querySelectorAll('script, foreignObject, image, iframe, object, embed')) element.remove();
+  if (hasForeignText && !graphic.querySelector('text')) {
+    throw new Error('流程图包含无法转为静态图片的 HTML 节点，请改用标准 flowchart 节点语法。');
+  }
   graphic.setAttribute('width',String(Math.ceil(width)));
   graphic.setAttribute('height',String(Math.ceil(height)));
   graphic.removeAttribute('style');
@@ -324,8 +329,14 @@ export function renderArticleDiagrams(fragment, colors) {
 
 export async function resolveArticleDiagrams(article) {
   const figures = [...article.querySelectorAll('[data-article-diagram]')];
-  await Promise.all(figures.map(figure=>pendingFigures.get(figure)));
-  const error = figures.map(figure=>diagramErrors.get(figure)).find(Boolean);
-  if (error) throw error;
+  await Promise.allSettled(figures.map(figure=>pendingFigures.get(figure)));
+  for (const figure of figures) {
+    const error = diagramErrors.get(figure);
+    if (error && !figure.dataset.diagramDegraded) {
+      figure.dataset.diagramDegraded = 'true';
+      const caption = figure.querySelector('figcaption');
+      if (caption) caption.textContent = '⚠ 流程图渲染失败（已保留原始代码）：' + error.message;
+    }
+  }
   return article;
 }

@@ -351,7 +351,12 @@ function renderReviseDrawer({
         <textarea id="ai-revise-input" class="ai-instruction-input" rows="3" placeholder="${activeStyle ? `可直接点击下方按钮用「${esc(activeStyle.name)}」重写全文语感，或点选上方标签/自由补充要求…` : '点选上方任意调稿方向自动组合到这里，也可以像聊天一样自由补充…'}" ${isBusy ? 'readonly' : ''}>${esc(reviseDraftText)}</textarea>
       </div>
 
-      ${isBusy ? renderAiLoadingBanner(busy.message || '正在按要求重新调整全文…', '一般需要 8–20 秒，完成后支持一键撤回') : ''}
+      ${isBusy ? `${renderAiLoadingBanner(busy.message || '正在按要求重新调整全文…', '一般需要 8–20 秒，完成后支持一键撤回')}
+        <div class="revise-stream-meta">
+          <small>已耗时 <span data-gen-elapsed>0s</span></small>
+          ${button('ai-cancel', '取消生成', { classes:'text-btn' })}
+        </div>
+        <pre class="gen-stream-preview" data-stream-preview hidden></pre>` : ''}
       ${!isBusy && drawerError ? renderDiagnosticErrorCard(drawerError, { compact:true, action:'AI 改稿微调' }) : ''}
     </div>
     <div class="drawer-primary-bar">
@@ -456,7 +461,8 @@ export function aiCreateView({
       <h2>${hasErr ? '模型调用遇到问题' : '正在为你排好这篇文章'}</h2>
       ${hasErr
         ? `<div class="gen-diag-wrap">${renderDiagnosticErrorCard(genErrorDiag || genError, { action:'AI 创作排版' })}</div>`
-        : `<p class="gen-sub"><span class="ai-spinner sm" aria-hidden="true"></span> 一般需要 10–20 秒，排好后立即展示成稿</p>`}
+        : `<p class="gen-sub"><span class="ai-spinner sm" aria-hidden="true"></span> 一般需要 10–20 秒，排好后立即展示成稿 · <span data-gen-elapsed>0s</span></p>
+           <pre class="gen-stream-preview" data-stream-preview hidden></pre>`}
       <ol class="gen-step-list">
         ${genSteps.map((label, idx) => {
           const stateClass = hasErr ? '' : idx < genStage ? 'done' : idx === genStage ? 'active' : '';
@@ -470,7 +476,9 @@ export function aiCreateView({
         ${button('ai-fallback-local', '先用本地排版看效果', { classes:'btn primary' })}
         ${button('ai-submit', '重新尝试调用模型', { classes:'btn' })}
         ${button('ai-cancel-gen', '返回修改输入', { classes:'btn quiet' })}
-      </div>` : ''}
+      </div>` : `<div class="gen-error-actions">
+        ${button('ai-cancel', '取消生成', { classes:'btn quiet' })}
+      </div>`}
     </div>`;
   }
 

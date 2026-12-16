@@ -58,6 +58,164 @@ export async function requestAI(path, data, { action = '' } = {}) {
   return result;
 }
 
+export async function requestAIStream(path, data, { action = '', onDelta, signal } = {}) {
+  const endpoint = '/api/' + path;
+  const workspace = document.querySelector('meta[name="paperroom-workspace"]')?.content;
+  const headers = {
+    'content-type': 'application/json',
+    accept: 'text/event-stream, application/json',
+    ...(workspace ? { 'X-Paperroom-Workspace': workspace } : {}),
+  };
+  const payload = { ...(data ?? {}), stream: true };
+  const bodyStr = JSON.stringify(payload);
+  const payloadKB = Math.max(1, Math.round(bodyStr.length / 1024));
+  const mode = payload.mode || payload.kind || '';
+  const timeoutMs = path.endsWith('images') ? 115000 : 120000;
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const combinedSignal = signal
+    ? (typeof AbortSignal.any === 'function' ? AbortSignal.any([signal, timeoutSignal]) : signal)
+    : timeoutSignal;
+
+  function buildError(result, status = null, cfRay = '') {
+    const err = new Error(result.error || (status ? `AI 服务请求失败（HTTP ${status}），请稍后重试。` : 'AI 流式生成失败，请稍后重试。'));
+    err.status = result.status ?? status;
+    err.code = result.code || (status ? `http_${status}` : 'stream_error');
+    err.requestId = result.requestId || cfRay || '';
+    err.upstreamStatus = result.upstreamStatus ?? null;
+    err.upstreamRequestId = result.upstreamRequestId || '';
+    err.endpoint = result.endpoint || endpoint;
+    err.model = result.model || '';
+    err.mode = result.mode || mode;
+    err.detail = result.detail || '';
+    err.refunded = Boolean(result.refunded);
+    err.timestamp = result.timestamp || new Date().toISOString();
+    err.payloadKB = payloadKB;
+    err.diag = normalizeAiError(err, { endpoint, mode, action, payloadKB });
+    return err;
+  }
+
+  let response;
+  try {
+    response = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: bodyStr,
+      signal: combinedSignal,
+    });
+  } catch (networkErr) {
+    if (signal?.aborted) {
+      const cancelErr = new Error('已取消生成');
+      cancelErr.name = 'AbortError';
+      cancelErr.aborted = true;
+      throw cancelErr;
+    }
+    const diag = normalizeAiError(networkErr, { endpoint, mode, action, payloadKB });
+    const wrapped = new Error(diag.message);
+    wrapped.code = diag.code;
+    wrapped.diag = diag;
+    throw wrapped;
+  }
+
+  const cfRay = response.headers.get('cf-ray') || '';
+  const contentType = (response.headers.get('content-type') || '').toLowerCase();
+
+  if (!response.ok) {
+    const rawText = await response.text().catch(() => '');
+    let result = {};
+    if (rawText) {
+      try { result = JSON.parse(rawText); }
+      catch { result = { detail: rawText.replace(/\s+/g, ' ').trim().slice(0, 220) }; }
+    }
+    throw buildError(result, response.status, cfRay);
+  }
+
+  if (!contentType.includes('text/event-stream') || !response.body) {
+    const rawText = await response.text().catch(() => '');
+    if (!rawText) return {};
+    try { return JSON.parse(rawText); }
+    catch { throw buildError({ error: '服务端返回格式异常', detail: rawText.slice(0, 220) }, response.status, cfRay); }
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+  let eventName = '';
+  let accumulated = '';
+  let doneResult = null;
+
+  const processLine = rawLine => {
+    const line = rawLine.replace(/\r$/, '');
+    if (!line) {
+      eventName = '';
+      return;
+    }
+    if (line.startsWith(':')) return;
+    if (line.startsWith('event:')) {
+      eventName = line.slice(6).trim();
+      return;
+    }
+    if (!line.startsWith('data:')) return;
+    const payloadStr = line.slice(5).trim();
+    if (!payloadStr || payloadStr === '[DONE]') return;
+    let parsed;
+    try {
+      parsed = JSON.parse(payloadStr);
+    } catch {
+      return;
+    }
+    const kind = parsed.type || eventName;
+    if (kind === 'error' || parsed.error) {
+      throw buildError(parsed, parsed.status ?? response.status, cfRay);
+    }
+    if (kind === 'done' || parsed.done === true) {
+      doneResult = parsed.result && typeof parsed.result === 'object' ? parsed.result : parsed;
+      return;
+    }
+    if (typeof parsed.delta === 'string') {
+      if (parsed.delta) {
+        accumulated += parsed.delta;
+        onDelta?.(parsed.delta, accumulated);
+      }
+      return;
+    }
+    if (typeof parsed.markdown === 'string') {
+      doneResult = parsed;
+    }
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      for (const line of lines) processLine(line);
+    }
+    buffer += decoder.decode();
+    if (buffer) {
+      for (const line of buffer.split('\n')) processLine(line);
+    }
+  } catch (streamErr) {
+    if (signal?.aborted) {
+      const cancelErr = new Error('已取消生成');
+      cancelErr.name = 'AbortError';
+      cancelErr.aborted = true;
+      throw cancelErr;
+    }
+    if (streamErr?.diag) throw streamErr;
+    const diag = normalizeAiError(streamErr, { endpoint, mode, action, payloadKB });
+    const wrapped = new Error(diag.message);
+    wrapped.code = diag.code;
+    wrapped.diag = diag;
+    throw wrapped;
+  } finally {
+    reader.releaseLock();
+  }
+
+  return doneResult ?? { markdown: accumulated };
+}
+
 const presetPrompts = [
   ['', '不调整直接排版'],
   ['保留原意，提炼吸引人的主标题、章节小标题，并加粗核心金句', '提炼标题与重点'],

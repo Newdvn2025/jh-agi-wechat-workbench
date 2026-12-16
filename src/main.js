@@ -28,8 +28,8 @@ import { prepareWechatArticle } from './wechat-article.js';
 import { wechatDarkFrame } from './wechat-preview.js';
 import { characterStyle, colorsFor, contrast, extractIp, paletteIdeas } from './appearance.js';
 import { labBody } from './style-ui.js';
-import { openFormatDialog, requestAI } from './format-ui.js';
-import { illustrationOffset } from './ip-prompts.js';
+import { openFormatDialog, requestAI, requestAIStream } from './format-ui.js';
+import { compactIdentitySuffix, illustrationOffset } from './ip-prompts.js';
 import { articleIllustrationPatterns, articleIllustrationReferences, articleIllustrationRules, confirmedIllustrationScheme, illustrationBoardPrompt, illustrationPatterns, illustrationStyles, illustrationStylePrompt } from './ip-illustration-scheme.js';
 import { avatarGridCell, avatarGridPrompt, avatarStyleCount, avatarStyleSheet, avatarStyles, finalAvatarPrompt, squareAvatarImage } from './ip-avatar-styles.js';
 import { ipAssetKinds, ipAssetPrompt, ipAssetStatuses, normalizeIpAssetProject } from './ip-asset-workbench.js';
@@ -109,6 +109,7 @@ let aiBusy = null;
 let aiDrawer = '';
 let aiDrawerExpanded = false;
 let genStage = 0, genError = '', genErrorDiag = null, aiDrawerError = null, genTimer = null;
+let activeAiAbort = null, genElapsedTimer = null, genStartedAt = 0;
 let readinessExpanded = false;
 let topicTab = 'pending', topicQuery = '';
 let articleFilter = 'all', articleQuery = '', articleSort = 'recent', justPushedDraftId = '';
@@ -2499,6 +2500,33 @@ function buildIntentInstruction(intent, custom) {
   return extra;
 }
 
+function stopElapsedTicker() {
+  clearInterval(genElapsedTimer);
+  genElapsedTimer = null;
+}
+
+function startElapsedTicker() {
+  stopElapsedTicker();
+  genStartedAt = Date.now();
+  const paint = () => {
+    const sec = Math.max(0, Math.floor((Date.now() - genStartedAt) / 1000));
+    document.querySelectorAll('[data-gen-elapsed]').forEach(el => {
+      el.textContent = sec > 0 ? `已等待 ${sec}s` : '正在连接模型…';
+    });
+  };
+  paint();
+  genElapsedTimer = setInterval(paint, 1000);
+}
+
+function updateStreamPreview(accumulated) {
+  if (!accumulated) return;
+  document.querySelectorAll('[data-stream-preview]').forEach(el => {
+    el.hidden = false;
+    el.textContent = accumulated.length > 1200 ? '…\n' + accumulated.slice(-1200) : accumulated;
+    el.scrollTop = el.scrollHeight;
+  });
+}
+
 function startGenProgress(fast = false) {
   clearInterval(genTimer);
   genStage = 0;
@@ -2572,23 +2600,33 @@ async function submitAiCreate({ forceLocal = false } = {}) {
   targetDraft.aiInstruction = customInst;
   targetDraft.aiIntent = intent;
   const useRemote = !forceLocal && modelStatus.textConfigured && (intent !== 'preserve' || Boolean(customInst));
+  activeAiAbort?.abort();
+  const controller = new AbortController();
+  activeAiAbort = controller;
   aiBusy = { kind:'format', message:'正在为你排好这篇文章…' };
   aiDrawer = '';
   aiStep = 'generating';
   startGenProgress(!useRemote);
   render();
+  startElapsedTicker();
 
   try {
     let markdown;
     if (useRemote) {
-      const data = await requestAI('format', { source, direction, mode:'smart' }, { action:'AI 创作排版' });
+      const data = await requestAIStream('format', { source, direction, mode:'smart' }, {
+        action:'AI 创作排版',
+        signal:controller.signal,
+        onDelta:(_delta, accumulated) => updateStreamPreview(accumulated),
+      });
       markdown = data.markdown;
     } else {
       await new Promise(resolve => setTimeout(resolve, 820));
       markdown = localFormat(source);
     }
+    if (controller.signal.aborted) return;
     if (!markdown?.trim()) throw new Error('未能生成有效正文，请重试。');
     clearInterval(genTimer);
+    stopElapsedTicker();
     targetDraft.markdown = markdown;
     targetDraft.updatedAt = Date.now();
     targetDraft.title = extractArticleTitle(markdown, targetDraft.title === '海边手记' ? '新文章' : targetDraft.title);
@@ -2599,10 +2637,21 @@ async function submitAiCreate({ forceLocal = false } = {}) {
     render();
   } catch (error) {
     clearInterval(genTimer);
+    stopElapsedTicker();
     aiBusy = null;
+    if (error?.name === 'AbortError' || controller.signal.aborted) {
+      aiStep = 'write';
+      genError = '';
+      genErrorDiag = null;
+      render();
+      return;
+    }
     genErrorDiag = normalizeAiError(error, { action:'AI 创作排版' });
     genError = genErrorDiag.message || '网络或模型响应超时，可先用本地排版查看效果。';
     render();
+  } finally {
+    stopElapsedTicker();
+    if (activeAiAbort === controller) activeAiAbort = null;
   }
 }
 
@@ -2693,7 +2742,11 @@ async function generateOneDraftShot(shotId, draft = active()) {
     return false;
   }
   const identity=scheme ? {...dna,portraitStyle:'',style:''} : dna;
-  const prompt=[shot.prompt,!ordinary && ipIdentityPrompt(identity,Boolean(references.length)),!ordinary && guidance].filter(Boolean).join('\n');
+  const noteEl = document.querySelector(`[data-ai-shot-note="${CSS.escape(shot.id)}"]`);
+  const userNote = (noteEl ? noteEl.value : (shot.userNote || '')).trim().slice(0, 260);
+  if (userNote) shot.userNote = userNote;
+  const identitySuffix = !ordinary ? compactIdentitySuffix(identity, Boolean(references.length), shot.prompt) : '';
+  const prompt=[shot.prompt, identitySuffix, !ordinary && guidance, userNote ? '本轮画面微调要求：' + userNote : ''].filter(Boolean).join('\n');
   const images = await Promise.all(references.map(ref=>ref.startsWith('data:') ? ref : imageDataUrl(ref,{mime:'image/jpeg',maxWidth:1024,maxBytes:850_000})));
   const { image } = await generateIllustration({
     kind:'article', prompt, references:images, draftId:draft.id, shotId:shot.id, name:shot.heading,
@@ -2761,7 +2814,9 @@ const actions = {
   },
   'cloud-resolve-conflict':()=>{
     if (!cloudSync) return;
-    void cloudSync.useCloud(contents => download('本机工作区冲突备份.json', new Blob([JSON.stringify(contents, null, 2)], { type:'application/json' })));
+    const backup = contents => download('本机工作区冲突备份.json', new Blob([JSON.stringify(contents, null, 2)], { type:'application/json' }));
+    if (typeof cloudSync.mergeWithCloud === 'function') void cloudSync.mergeWithCloud(backup);
+    else void cloudSync.useCloud(backup);
   },
   'export-workspace-backup':()=>{
     persistence.flush();
@@ -3123,11 +3178,20 @@ const actions = {
       activeWs ? buildWritingStyleDirective(activeWs) : '',
       req || (activeWs ? '保持全文核心事实、原有配图与章节逻辑不变，按上述指定写作风格重写全文的语感、开篇、句段节奏并去除AI腔套话。' : ''),
     ].filter(Boolean).join('\n\n');
+    activeAiAbort?.abort();
+    const controller = new AbortController();
+    activeAiAbort = controller;
     aiDrawerError = null;
     aiBusy = { kind:'format', message: activeWs ? `正在按「${activeWs.name}」文风与要求调整全文…` : '正在调用文字模型按要求调整全文…' };
     render();
+    startElapsedTicker();
     try {
-      const data = await requestAI('format', { source:draft.markdown, direction:fullDirection, mode:'revise' }, { action:'AI 多维调稿与风格润色' });
+      const data = await requestAIStream('format', { source:draft.markdown, direction:fullDirection, mode:'revise' }, {
+        action:'AI 多维调稿与风格润色',
+        signal:controller.signal,
+        onDelta:(_delta, accumulated) => updateStreamPreview(accumulated),
+      });
+      if (controller.signal.aborted) return;
       if (data.markdown?.trim()) {
         draft.previousMarkdown = draft.markdown;
         draft.markdown = data.markdown;
@@ -3139,8 +3203,14 @@ const actions = {
         notify('✓ 已完成调稿！如不满意可在「再调整」里一键撤回');
       }
     } catch (error) {
-      aiDrawerError = normalizeAiError(error, { action:'AI 多维调稿与风格润色' });
+      if (error?.name === 'AbortError' || controller.signal.aborted) {
+        notify('已取消本次调稿');
+      } else {
+        aiDrawerError = normalizeAiError(error, { action:'AI 多维调稿与风格润色' });
+      }
     } finally {
+      stopElapsedTicker();
+      if (activeAiAbort === controller) activeAiAbort = null;
       aiBusy = null;
       render();
     }
@@ -3166,8 +3236,27 @@ const actions = {
     render();
   },
   'ai-fallback-local':()=>submitAiCreate({ forceLocal:true }),
-  'ai-cancel-gen':()=>{
+  'ai-cancel':()=>{
+    if (activeAiAbort) {
+      activeAiAbort.abort();
+      activeAiAbort = null;
+    }
     clearInterval(genTimer);
+    stopElapsedTicker();
+    aiBusy = null;
+    genError = '';
+    genErrorDiag = null;
+    if (aiStep === 'generating') aiStep = 'write';
+    render();
+    notify('已取消生成');
+  },
+  'ai-cancel-gen':()=>{
+    if (activeAiAbort) {
+      activeAiAbort.abort();
+      activeAiAbort = null;
+    }
+    clearInterval(genTimer);
+    stopElapsedTicker();
     aiBusy = null;
     genError = '';
     genErrorDiag = null;
@@ -3817,6 +3906,10 @@ document.addEventListener('input',event=>{
   if (input.id==='ai-revise-input') {
     reviseDraftText = input.value;
   }
+  if (input.dataset.aiShotNote) {
+    const shot = active().illustrationPlan?.shots?.find(s => s.id === input.dataset.aiShotNote);
+    if (shot) shot.userNote = input.value.slice(0, 260);
+  }
   if (input.id==='markdown') {
     active().markdown = input.value;
     active().updatedAt = Date.now();
@@ -4211,12 +4304,26 @@ if (workspaceId) {
   cloudSync = createWorkspaceSync({
     workspaceId,
     checkpoint:state.cloudCheckpoint,
-    contents:() => ({ drafts:state.drafts, topics:state.topics, customIps:state.customIps || [] }),
-    apply:({ drafts, topics, customIps }) => {
+    contents:() => ({
+      drafts:state.drafts,
+      topics:state.topics,
+      customIps:state.customIps || [],
+      writingStyles:state.writingStyles || [],
+      columns:state.columns || [],
+      templates:state.templates || [],
+      favorites:state.favorites || [],
+      plans:state.plans || [],
+    }),
+    apply:({ drafts, topics, customIps, writingStyles, columns, templates, favorites, plans }) => {
       const next = drafts.length ? drafts : [createDraft('未命名文章')];
       state.drafts = next;
       state.topics = topics;
       if (Array.isArray(customIps)) state.customIps = customIps;
+      if (Array.isArray(writingStyles)) state.writingStyles = writingStyles;
+      if (Array.isArray(columns)) state.columns = columns;
+      if (Array.isArray(templates)) state.templates = templates;
+      if (Array.isArray(favorites)) state.favorites = favorites;
+      if (Array.isArray(plans)) state.plans = plans;
       if (!next.some(draft => draft.id === state.active)) state.active = next[0].id;
       aiStep = active().markdown ? 'preview' : 'write';
       selected = null;
